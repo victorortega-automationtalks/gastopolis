@@ -23,6 +23,8 @@
   - `suggestBudgets` (`model/budgets.ts`): mediana de los últimos meses completos, solo categorías principales sin presupuesto (ni suyo ni de una subcategoría) y donde se decide algo (fuera lo fijo).
   - Fugas: `chargeKind` separa suscripciones (se cancelan), recibos (luz, fibra, seguros: tipo `bill`, «Compara tarifa») e ineludibles (agua, alquiler, comunidad: no se avisa). Un recibo no suma en «Podrías recortar» (`cuttable`) ni sale en «Para revisar». Conserva el id `sub:` para no perder decisiones guardadas.
 
+- **Cierre del mes (v0.20)** (`model/monthClose.ts` + `features/close`): del día 2 al 15, Inicio propone repasar el mes anterior (`monthToClose`, solo con datos completos); verlo entero o descartarlo guarda `settings.lastClosedMonth` y no insiste. Cualquier mes pasado se repasa con «Repasar el mes». Cuatro pasos, una idea en cada uno: cómo fue, lo mejor (siempre hay algo, y es verdad), una sola cosa que mirar (lo que más se salió; si es poco, nada) y el objetivo. Sin notas, rachas ni reproches. Se calcula al pulsar, con los datos ya cargados, y no cambia mientras está abierto.
+
 - **Lógica pura fuera de React** (`src/import`, `src/model`) y con tests. Los componentes solo componen.
 - **Signo de los importes:** gastos negativos, ingresos positivos, transferencias con su signo. Usa `signFor()`; no inventes otra convención.
 - **El tipo pertenece a la categoría.** Si cambias la categoría de un movimiento, usa `recategorize()`/`updateMovement()` del repositorio, que ajustan `kind` y signo.

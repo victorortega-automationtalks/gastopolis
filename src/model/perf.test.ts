@@ -15,6 +15,7 @@ import { detectRecurring } from './recurring'
 import { seriesByBucket } from './ridgeSeries'
 import { dailyAllowance } from './allowance'
 import { suggestBudgets } from './budgets'
+import { monthClose } from './monthClose'
 import { budgetStatus, monthProjection, noSpendStreak, paceCause } from './insights'
 import { buildFrames } from './timeline'
 import { buildReports } from './reports/build'
@@ -68,6 +69,7 @@ describe('rendimiento con 12.000 movimientos', () => {
       dailyAllowance(movements, detectRecurring(movements, asOf), asOf),
       paceCause(movements, categories, asOf),
     ])
+    time('cierre del mes', () => monthClose(movements, categories, [], '2026-09'))
     time('presupuestos sugeridos', () => suggestBudgets(movements, categories, asOf))
     time('sugerencias de reglas', () => suggestRules(movements, [], categories, []))
     time('asignar categorías automáticamente', () =>

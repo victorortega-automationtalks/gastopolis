@@ -27,6 +27,7 @@ import { buildHierarchy } from '../../model/hierarchy'
 import { GOAL_STATUS_LABEL, goalProgress } from '../../model/goals'
 import { dailyAllowance, type Allowance } from '../../model/allowance'
 import { budgetStatus, dataAsOf, mainConcept, monthEndOf, monthProjection, noSpendStreak, paceCause, usualPace } from '../../model/insights'
+import { monthClose, type MonthClose } from '../../model/monthClose'
 import { LEAK_ICON } from '../../model/leaks'
 import { DEFAULT_FILTERS, monthKey, today } from '../../model/period'
 import { CADENCE_LABEL, detectRecurring, upcomingCharges } from '../../model/recurring'
@@ -44,6 +45,7 @@ import { moneyFlow } from '../../model/flow'
 import { RiverChart } from '../river/RiverChart'
 import { Welcome } from '../onboarding/Welcome'
 import { BankAlerts } from '../accounts/BankAlerts'
+import { MonthCloseDialog, MonthCloseInvite } from '../close/MonthClose'
 import { BackupReminder } from '../settings/backup'
 import { CARD_LABEL, useDashboard, type CardId } from './store'
 import { Delta, Meter, Sparkline } from './viz'
@@ -123,12 +125,15 @@ export function DashboardScreen() {
   const openImport = useUI((s) => s.openImport)
   const dash = useDashboard()
   const [editing, setEditing] = useState(false)
+  const [closing, setClosing] = useState<MonthClose | null>(null)
   const { asOf, stale } = useMemo(() => dataAsOf(movements, today()), [movements])
   const months = useMemo(() => monthsOf(movements), [movements])
   const [picked, setPicked] = useState<string | null>(null)
   const month = picked && months.includes(picked) ? picked : monthKey(asOf)
   const d = useDashboardData(movements, month, asOf)
   const goals = useGoals()
+  const categories = useCategories()
+  const openClose = (m: string) => setClosing(monthClose(movements, categories, goals, m))
   const review = useReviewItems(d)
   const money = (v: number, o: { signed?: boolean; compact?: boolean } = {}) => fmtMoney(v, { currency: settings.currency, locale: settings.locale, ...o })
 
@@ -137,7 +142,7 @@ export function DashboardScreen() {
 
   const idx = months.indexOf(month)
   const cards: Record<CardId, ReactNode> = {
-    hero: <HeroCard d={d} month={month} money={money} />,
+    hero: <HeroCard d={d} month={month} money={money} onReview={month < monthKey(today()) ? () => openClose(month) : undefined} />,
     review: <ReviewCard items={review} />,
     city: <CityCard d={d} month={month} />,
     kpis: <KpiRow d={d} money={money} locale={settings.locale} />,
@@ -175,6 +180,8 @@ export function DashboardScreen() {
     <div className="mx-auto flex max-w-7xl flex-col gap-4">
       <BackupReminder />
       <BankAlerts />
+      {!editing && <MonthCloseInvite onOpen={openClose} />}
+      {closing && <MonthCloseDialog close={closing} onClose={() => setClosing(null)} />}
       <div className="flex flex-wrap items-center gap-2">
         <div className="glass flex items-center rounded-xl p-0.5">
           <button
@@ -270,7 +277,7 @@ function CardHead({ title, action }: { title: string; action?: ReactNode }) {
 }
 
 /** Lo primero que se ve: cuánto llevas gastado y si es más o menos de lo normal, en una frase. */
-function HeroCard({ d, month, money }: { d: Data; month: string; money: MoneyFn }) {
+function HeroCard({ d, month, money, onReview }: { d: Data; month: string; money: MoneyFn; onReview?: () => void }) {
   const { spent, usual } = d.pace
   const diff = usual == null ? null : spent - usual
   const day = +d.ref.slice(8, 10)
@@ -294,7 +301,14 @@ function HeroCard({ d, month, money }: { d: Data; month: string; money: MoneyFn 
             </span>
           </>
         ) : (
-          <>Gastaste en {fmtMonth(month, true)}</>
+          <span className="flex items-center justify-between gap-2">
+            Gastaste en {fmtMonth(month, true)}
+            {onReview && (
+              <button onClick={onReview} className="text-xs font-medium text-accent-2 hover:underline">
+                Repasar el mes
+              </button>
+            )}
+          </span>
         )}
       </div>
       {/* Cifra principal: la única de este tamaño en la vista. */}

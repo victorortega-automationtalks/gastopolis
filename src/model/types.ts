@@ -177,6 +177,8 @@ export interface Settings {
   leakDupDays?: number
   /** Cuándo se hizo la última copia de seguridad (ms). */
   lastBackupAt?: number
+  /** Último mes («aaaa-mm») cuyo cierre se ha visto o descartado: no se vuelve a proponer. */
+  lastClosedMonth?: string
   /** Nómina inteligente: los ingresos mensuales cuentan para el mes que pagan (activado si no se dice nada). */
   paydayShift?: boolean
   /** Cada cuántas horas se sincronizan los bancos solos (PSD2 permite hasta 4 lecturas al día sin ti delante). */
