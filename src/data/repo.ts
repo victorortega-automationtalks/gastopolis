@@ -643,19 +643,26 @@ export interface ClassifyItem {
   rule?: Pick<Rule, 'matchType' | 'pattern'>
 }
 
-/** Clasifica varios grupos de una vez, todo o nada. Devuelve la regla creada para cada uno, para poder deshacerlo. */
-export async function classifyMany(items: ClassifyItem[]): Promise<(string | undefined)[]> {
+/** Lo que hace falta para deshacer una clasificación: cómo estaban los movimientos y la regla que se creó. */
+export interface Classified {
+  before: Movement[]
+  ruleId?: string
+}
+
+/** Clasifica varios grupos de una vez, todo o nada. Devuelve lo necesario para deshacer cada uno. */
+export async function classifyMany(items: ClassifyItem[]): Promise<Classified[]> {
   return db.transaction('rw', db.movements, db.categories, db.rules, async () => {
-    const out: (string | undefined)[] = []
+    const out: Classified[] = []
     const same = (r: Pick<Rule, 'matchType' | 'pattern'>) => `${r.matchType}|${r.pattern.trim().toLowerCase()}`
     const known = new Set((await db.rules.toArray()).map(same))
     for (const it of items) {
       const categoryId = it.categoryId ?? (it.auto && (await ensureAutoCategory(it.auto)))
       if (!categoryId) throw new Error('Falta la categoría')
+      const before = (await db.movements.bulkGet(it.ids)).filter((m): m is Movement => !!m)
       await recategorize(it.ids, categoryId)
       const isNew = !!it.rule && !known.has(same(it.rule))
       if (isNew) known.add(same(it.rule!))
-      out.push(isNew ? await createRule({ ...it.rule!, categoryId }) : undefined)
+      out.push({ before, ruleId: isNew ? await createRule({ ...it.rule!, categoryId }) : undefined })
     }
     return out
   })

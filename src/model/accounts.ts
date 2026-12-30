@@ -22,6 +22,13 @@ export interface AccountsOverview {
   loose: number
 }
 
+/** La moneda, si el banco la dice. Algunos (Abanca) mandan «XXX», el código ISO de «sin moneda». */
+export const realCurrency = (code?: string): string | undefined => (code && /^[A-Z]{3}$/.test(code) && code !== 'XXX' && code !== 'XTS' ? code : undefined)
+
+/** En qué moneda está una cuenta: la de su saldo, la que dijo el banco al conectar o, si no se sabe, la tuya. */
+export const accountCurrency = (a: Pick<Account, 'bank'>, mine: string): string =>
+  realCurrency(a.bank?.balance?.currency) ?? realCurrency(a.bank?.currency) ?? mine
+
 /** Lo que llegó en el mismo rato que lo más reciente es la última sincronización. */
 const SAME_SYNC = 120_000
 const round2 = (n: number) => Math.round(n * 100) / 100
@@ -62,7 +69,7 @@ export function accountsOverview(
     s.out = round2(s.out)
     if (a.bank) s.balance = a.bank.balance?.amount ?? null
     else if (a.opening !== undefined) s.balance = round2(a.opening + (net.get(a.id) ?? 0))
-    if (s.balance === null || (a.bank && a.bank.currency !== currency)) uncounted.push(a)
+    if (s.balance === null || accountCurrency(a, currency) !== currency) uncounted.push(a)
     else total += s.balance
   }
   return { byId, total: round2(total), uncounted, loose }

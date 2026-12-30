@@ -86,6 +86,8 @@ export interface ClassifyRow extends ConceptGroup {
   id: string
   /** De la más probable a la menos. */
   options: CategoryOption[]
+  /** Cuántas de ellas (las primeras) salen de este comercio; el resto son las que más usas, para completar. */
+  hints: number
   /** La primera opción es segura: el mismo comercio ya la tiene o lo reconoce el catálogo. Se puede aceptar sin mirar. */
   sure: boolean
 }
@@ -93,6 +95,51 @@ export interface ClassifyRow extends ConceptGroup {
 /** Parte de los movimientos ya clasificados del mismo comercio que deben coincidir para darlo por seguro. */
 const AGREE = 0.6
 const OPTIONS = 3
+
+/** Categorías que sirven para un gasto y para un ingreso, de más a menos usadas (las que nunca has usado, al final). */
+export type Popular = Record<ConceptGroup['kind'], string[]>
+
+/**
+ * Tus categorías, de más a menos populares. Cuenta comercios distintos, no movimientos: cada fila de Clasificar es un
+ * comercio nuevo, y así un traspaso que se repite cada semana no va por delante de los restaurantes. Bizum queda fuera:
+ * lo que se paga a una persona no dice nada de una tienda.
+ */
+export function popularCategories(movements: Mv[], categories: Pick<Category, 'id' | 'kind'>[], reserveIds: string[]): Popular {
+  const reserve = new Set(reserveIds)
+  const score = { expense: new Map<string, { shops: Set<string>; n: number }>(), income: new Map<string, { shops: Set<string>; n: number }>() }
+  for (const m of movements) {
+    if (!m.amount || reserve.has(m.categoryId)) continue
+    const key = groupKey(m.concept)
+    if (/\bbizum\b/.test(key)) continue
+    const side = score[m.amount < 0 ? 'expense' : 'income']
+    const s = side.get(m.categoryId) ?? { shops: new Set<string>(), n: 0 }
+    s.shops.add(key)
+    s.n++
+    side.set(m.categoryId, s)
+  }
+  const rank = (kind: ConceptGroup['kind']) =>
+    categories
+      .filter((c) => !reserve.has(c.id) && (c.kind === kind || c.kind === 'transfer'))
+      .map((c) => ({ c, shops: score[kind].get(c.id)?.shops.size ?? 0, n: score[kind].get(c.id)?.n ?? 0 }))
+      .sort((a, b) => b.shops - a.shops || b.n - a.n || Number(a.c.kind === 'transfer') - Number(b.c.kind === 'transfer'))
+      .map(({ c }) => c.id)
+  return { expense: rank('expense'), income: rank('income') }
+}
+
+const optionKey = (o: CategoryOption) => o.categoryId ?? `auto:${o.auto!.key}`
+
+/**
+ * Las opciones que caben en una fila ampliada. Las populares van siempre en el mismo hueco en todas las filas, para
+ * acertar sin leer; lo propio de la fila (`own`) que no haya entrado ocupa los últimos.
+ */
+export function fitOptions(popular: CategoryOption[], own: CategoryOption[], slots: number): CategoryOption[] {
+  const mine = new Set(own.map(optionKey))
+  const shown = popular.slice(0, slots)
+  const has = new Set(shown.map(optionKey))
+  const missing = own.filter((o) => !has.has(optionKey(o))).slice(0, slots)
+  for (let i = shown.length - 1; i >= 0 && shown.length + missing.length > slots; i--) if (!mine.has(optionKey(shown[i]))) shown.splice(i, 1)
+  return [...shown, ...missing].slice(0, slots)
+}
 
 type Counts = Map<string, number>
 const add = (index: Map<string, Counts>, key: string, categoryId: string) => {
@@ -112,6 +159,7 @@ export function classifyRows(
   categories: Pick<Category, 'id' | 'name' | 'kind'>[],
   reserveIds: string[],
   ctx: AutoContext = autoContext([]),
+  popular: Popular = popularCategories(movements, categories, reserveIds),
 ): ClassifyRow[] {
   const groups = pendingGroups(movements, reserveIds)
   if (!groups.length) return []
@@ -127,7 +175,6 @@ export function classifyRows(
   // Un solo recorrido del historial para todos los grupos.
   const same = new Map<string, Counts>()
   const alike = new Map<string, Counts>()
-  const used = new Map<string, Counts>()
   for (const m of movements) {
     const kind = m.amount < 0 ? 'expense' : 'income'
     if (!m.amount || !fits(m.categoryId, kind)) continue
@@ -135,14 +182,13 @@ export function classifyRows(
     add(same, `${kind}|${key}`, m.categoryId)
     const first = key.split(' ')[0]
     if (first.length >= 4) add(alike, `${kind}|${first}`, m.categoryId)
-    add(used, kind, m.categoryId)
   }
 
   return groups.map((g) => {
     const options: CategoryOption[] = []
     const seen = new Set<string>()
     const push = (o: CategoryOption) => {
-      const k = o.categoryId ?? `auto:${o.auto!.key}`
+      const k = optionKey(o)
       if (seen.has(k) || options.length >= OPTIONS) return
       seen.add(k)
       options.push(o)
@@ -156,11 +202,13 @@ export function classifyRows(
     const recognized = !!auto && (!autoId || fits(autoId, g.kind))
     if (recognized) push(autoId ? { categoryId: autoId, name: byId.get(autoId)!.name } : { auto, name: auto.name })
     for (const [id] of ranked(alike.get(`${g.kind}|${g.key.split(' ')[0]}`))) push({ categoryId: id, name: byId.get(id)!.name })
-    for (const [id] of ranked(used.get(g.kind))) push({ categoryId: id, name: byId.get(id)!.name })
+    const hints = options.length
+    for (const id of popular[g.kind]) push({ categoryId: id, name: byId.get(id)!.name })
     return {
       ...g,
       id: `${g.kind}|${g.key}`,
       options,
+      hints,
       sure: known.length ? known[0][1] >= total * AGREE : recognized && classify(sample, unnamed)?.key === auto.key,
     }
   })

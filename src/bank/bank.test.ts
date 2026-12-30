@@ -247,6 +247,12 @@ describe('conectar y renovar', () => {
       ['Cuenta Online', 'ES12 •••• 3456', undefined],
       ['BBVA 1111', 'ES99 •••• 1111', undefined],
     ])
+    // Si el banco pone a todas el nombre del titular, se distinguen por el final del IBAN; y «XXX» no es una moneda.
+    const same = offeredAccounts({ ...session, accounts: session.accounts.map((a) => ({ ...a, name: 'ANA GARCIA', currency: 'XXX' })) }, [])
+    expect(same.map((o) => [o.name, o.currency])).toEqual([
+      ['BBVA 3456', 'EUR'],
+      ['BBVA 1111', 'EUR'],
+    ])
   })
 })
 

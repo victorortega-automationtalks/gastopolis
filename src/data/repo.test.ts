@@ -424,11 +424,15 @@ describe('cuentas y banco', () => {
       { ids: ids.slice(0, 2), categoryId: c2.id, rule },
       { ids: ids.slice(2), auto: { key: 'x', name: 'Categoría inventada', kind: 'expense' }, rule },
     ])
-    expect(made.map((r) => !!r)).toEqual([true, false])
+    expect(made.map((r) => !!r.ruleId)).toEqual([true, false])
+    expect(made.flatMap((r) => r.before)).toEqual(before)
     expect(await db.rules.count()).toBe(rules + 1)
     const nueva = (await db.categories.toArray()).find((c) => c.name === 'Categoría inventada')!
     expect((await db.movements.bulkGet(ids)).map((m) => m!.categoryId)).toEqual([c2.id, c2.id, nueva.id])
-    await undoClassify(before, made)
+    await undoClassify(
+      made.flatMap((r) => r.before),
+      made.map((r) => r.ruleId),
+    )
     expect(await db.movements.bulkGet(ids)).toEqual(before)
     expect(await db.rules.count()).toBe(rules)
     await deleteMovements(ids)

@@ -1,4 +1,5 @@
 import { normalizeKey } from '../lib/text'
+import { realCurrency } from '../model/accounts'
 import { signFor } from '../model/aggregate'
 import { classify, type AutoContext } from '../model/autocat'
 import type { CompiledRules } from '../model/rules'
@@ -322,6 +323,8 @@ export interface OfferedAccount {
 
 /** Las cuentas de la sesión, reconociendo las que ya tienes (por su huella estable o su IBAN). */
 export function offeredAccounts(session: EbSession, accounts: Account[]): OfferedAccount[] {
+  // Hay bancos que llaman a todas las cuentas como a su titular: un nombre repetido no distingue nada.
+  const unique = (key: 'name' | 'product', v?: string | null) => (v && session.accounts.filter((x) => x[key] === v).length === 1 ? v : undefined)
   return session.accounts.map((a) => {
     const iban = a.account_id?.iban ?? undefined
     const masked = maskIban(iban)
@@ -334,9 +337,9 @@ export function offeredAccounts(session: EbSession, accounts: Account[]): Offere
     const fallbackName = `${session.aspsp.name}${masked ? ` ${masked.slice(-4)}` : ''}`
     return {
       uid: a.uid,
-      name: a.name || a.product || fallbackName,
+      name: unique('name', a.name) ?? unique('product', a.product) ?? fallbackName,
       ibanMasked: masked,
-      currency: a.currency ?? 'EUR',
+      currency: realCurrency(a.currency) ?? 'EUR',
       identificationHash: a.identification_hash,
       existingId: match?.id,
     }

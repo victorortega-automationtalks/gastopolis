@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CATEGORY_ICONS } from '../ui/iconRegistry'
-import { ACCOUNT_ICONS, accountIcon, accountsOverview } from './accounts'
+import { ACCOUNT_ICONS, accountCurrency, accountIcon, accountsOverview } from './accounts'
 import type { Account, BankLink } from './types'
 
 const acc = (p: Partial<Account> & { id: string }): Account => ({ name: p.id, kind: 'other', color: '#000000', order: 1, ...p })
@@ -48,6 +48,14 @@ describe('cuentas de un vistazo', () => {
     expect([...o.byId.values()].map((s) => s.balance)).toEqual([1200.5, 119.9, null, 50])
     expect(o.total).toBe(1320.4)
     expect(o.uncounted.map((a) => a.id)).toEqual(['hucha', 'fuera'])
+  })
+
+  it('si el banco no dice la moneda («XXX»), es la tuya; la del saldo manda', () => {
+    const of = (p: Partial<BankLink>) => acc({ id: 'x', kind: 'bank', bank: link(p) })
+    const sum = (p: Partial<BankLink>) => accountsOverview([of(p)], [], '2026-12', 'EUR')
+    expect(accountCurrency(of({ currency: 'XXX' }), 'EUR')).toBe('EUR')
+    expect(sum({ currency: 'XXX', balance: { amount: 40, date: '2026-12-30' } })).toMatchObject({ total: 40, uncounted: [] })
+    expect(sum({ currency: 'XXX', balance: { amount: 40, date: '2026-12-30', currency: 'USD' } })).toMatchObject({ total: 0, uncounted: [{ id: 'x' }] })
   })
 
   it('lo que entra y sale este mes, lo último que trajo el banco y lo que no está en ninguna cuenta', () => {

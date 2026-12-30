@@ -4,7 +4,7 @@ import type { CSSProperties } from 'react'
 import { consentState } from '../../bank/sync'
 import { useSettings } from '../../data/hooks'
 import { withAlpha } from '../../lib/color'
-import { accountIcon, type AccountSummary } from '../../model/accounts'
+import { accountCurrency, accountIcon, type AccountSummary } from '../../model/accounts'
 import { fmtMoney } from '../../model/format'
 import { KINDS, type Account } from '../../model/types'
 import { useUI } from '../../store/ui'
@@ -28,7 +28,7 @@ export function AccountTile({ account: a, summary: s, now, onEdit }: { account: 
   const { currency, locale } = useSettings()
   const setFilters = useUI((st) => st.setFilters)
   const navigate = useUI((st) => st.navigate)
-  const money = (v: number) => fmtMoney(v, { currency: a.bank?.currency ?? currency, locale })
+  const money = (v: number) => fmtMoney(v, { currency: accountCurrency(a, currency), locale })
   const consent = a.bank && consentState(a.bank, now)
   const problem =
     consent?.state === 'expired'
