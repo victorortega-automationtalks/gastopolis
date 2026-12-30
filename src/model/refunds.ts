@@ -1,4 +1,4 @@
-import { groupKey } from './sortGame'
+import { groupKey } from './classify'
 import type { Movement } from './types'
 
 /** Días tras una compra en los que un ingreso del mismo importe y comercio se toma por su devolución. */

@@ -4,8 +4,7 @@ import {
   Compass,
   FileText,
   FlaskConical,
-  Gamepad2,
-  Landmark,
+  ListChecks,
   LayoutDashboard,
   ListOrdered,
   Mountain,
@@ -14,6 +13,7 @@ import {
   Settings,
   Shapes,
   Target,
+  Wallet,
   Waves,
   type LucideIcon,
 } from 'lucide-react'
@@ -90,18 +90,18 @@ export const NAV: NavItem[] = [
   {
     route: 'clasificar',
     label: 'Clasificar',
-    icon: Gamepad2,
+    icon: ListChecks,
     phase: 8,
     filters: false,
-    blurb: 'Minijuego: las cartas de «Sin clasificar» van saltando y tú eliges su categoría; lo parecido se clasifica a la vez.',
+    blurb: 'Lo que falta por clasificar, agrupado por comercio y con su categoría propuesta: se acepta todo de una vez.',
   },
   {
     route: 'cuentas',
     label: 'Cuentas',
-    icon: Landmark,
+    icon: Wallet,
     phase: 8,
     filters: false,
-    blurb: 'Tus bancos conectados (solo lectura), el efectivo y otras cuentas, cada una con sus movimientos.',
+    blurb: 'Cuánto hay en cada cuenta, con su nombre, icono y color, y la conexión con tus bancos.',
   },
   { route: 'categorias', label: 'Categorías', icon: Shapes, phase: 1, filters: false, blurb: '' },
   {
@@ -147,9 +147,9 @@ export const EXPLORE_ROUTES: Route[] = ['ciudad', 'calendario', 'cordillera', 'b
  * en cuando, más discreto, al final.
  */
 export const NAV_GROUPS: { label?: string; routes: (Route | 'explorar')[]; minor?: boolean }[] = [
-  { routes: ['inicio', 'movimientos', 'clasificar', 'explorar'] },
+  { routes: ['inicio', 'movimientos', 'cuentas', 'clasificar', 'explorar'] },
   { label: 'Planificar', routes: ['objetivos', 'fugas', 'laboratorio'] },
-  { label: 'Configurar', routes: ['cuentas', 'categorias', 'informes', 'ajustes'], minor: true },
+  { label: 'Configurar', routes: ['categorias', 'informes', 'ajustes'], minor: true },
 ]
 
 export const navItem = (r: Route) => NAV.find((n) => n.route === r)!

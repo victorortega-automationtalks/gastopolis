@@ -7,7 +7,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Gamepad2,
+  ListChecks,
   Eye,
   EyeOff,
   Flame,
@@ -19,7 +19,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
-import { useCategories, useCategoryMap, useGoals, useMovements, useSettings, useUnclassifiedCount } from '../../data/hooks'
+import { useAccounts, useCategories, useCategoryMap, useGoals, useMovements, useSettings, useUnclassifiedCount } from '../../data/hooks'
 import { withAlpha } from '../../lib/color'
 import { descendantIds, totals } from '../../model/aggregate'
 import { fmtDate, fmtMoney, fmtMonth, fmtPercent } from '../../model/format'
@@ -44,6 +44,7 @@ import { useLeaks } from '../leaks/useLeaks'
 import { moneyFlow } from '../../model/flow'
 import { RiverChart } from '../river/RiverChart'
 import { Welcome } from '../onboarding/Welcome'
+import { AccountsCard } from '../accounts/AccountsCard'
 import { BankAlerts } from '../accounts/BankAlerts'
 import { MonthCloseDialog, MonthCloseInvite } from '../close/MonthClose'
 import { BackupReminder } from '../settings/backup'
@@ -132,6 +133,7 @@ export function DashboardScreen() {
   const month = picked && months.includes(picked) ? picked : monthKey(asOf)
   const d = useDashboardData(movements, month, asOf)
   const goals = useGoals()
+  const accounts = useAccounts()
   const categories = useCategories()
   const openClose = (m: string) => setClosing(monthClose(movements, categories, goals, m))
   const review = useReviewItems(d)
@@ -142,6 +144,7 @@ export function DashboardScreen() {
 
   const idx = months.indexOf(month)
   const cards: Record<CardId, ReactNode> = {
+    accounts: <AccountsCard />,
     hero: <HeroCard d={d} month={month} money={money} onReview={month < monthKey(today()) ? () => openClose(month) : undefined} />,
     review: <ReviewCard items={review} />,
     city: <CityCard d={d} month={month} />,
@@ -156,15 +159,17 @@ export function DashboardScreen() {
     leaks: <LeaksCard money={money} />,
     streak: <StreakCard d={d} money={money} />,
   }
+  const withAccounts = accounts.length > 0 && !dash.hidden.includes('accounts')
   // Ancho de cada tarjeta en la rejilla de 12 columnas (escritorio).
   const span: Record<CardId, string> = {
     hero: 'lg:col-span-5',
-    review: 'lg:col-span-5',
+    accounts: 'lg:col-span-7',
+    review: withAccounts ? 'lg:col-span-12' : 'lg:col-span-5',
     city: 'lg:col-span-7',
     kpis: 'lg:col-span-12',
-    flow: review.length ? 'lg:col-span-7' : 'lg:col-span-12',
+    flow: withAccounts || review.length ? 'lg:col-span-7' : 'lg:col-span-12',
     river: 'lg:col-span-12',
-    top: 'lg:col-span-7',
+    top: withAccounts ? 'lg:col-span-5' : 'lg:col-span-7',
     budgets: 'lg:col-span-4',
     upcoming: 'lg:col-span-4',
     subscriptions: 'lg:col-span-4',
@@ -173,7 +178,8 @@ export function DashboardScreen() {
     streak: 'lg:col-span-12',
   }
   // Lo que no tiene nada que contar no ocupa sitio: sin avisos no hay «Para revisar», sin objetivos no hay tarjeta.
-  const empty = (id: CardId) => (id === 'review' && review.length === 0) || (id === 'goals' && !goals.some((g) => !g.archived))
+  const empty = (id: CardId) =>
+    (id === 'review' && review.length === 0) || (id === 'accounts' && !accounts.length) || (id === 'goals' && !goals.some((g) => !g.archived))
   const visible = dash.order.filter((id) => (editing || !dash.hidden.includes(id)) && (editing || !empty(id)))
 
   return (
@@ -451,9 +457,9 @@ function useReviewItems(d: Data): ReviewItem[] {
   if (unclassified > 0)
     items.push({
       id: 'sort',
-      icon: Gamepad2,
+      icon: ListChecks,
       text: `${unclassified} ${unclassified === 1 ? 'movimiento' : 'movimientos'} sin clasificar`,
-      detail: 'Clasifícalos jugando',
+      detail: 'Acepta las propuestas de una vez',
       tone: 'info',
       onClick: () => navigate('clasificar'),
     })

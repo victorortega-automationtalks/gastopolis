@@ -1,20 +1,21 @@
 import { shownDate } from '../../model/payday'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import clsx from 'clsx'
-import { ArrowDown, ArrowUp, Check, FileSpreadsheet, Gamepad2, Landmark, ListChecks, PenLine, Search, Sparkles, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, FileSpreadsheet, Landmark, ListChecks, PenLine, Search, Sparkles, Trash2, X } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { useCategoryMap, useCategories, useFilteredMovements, useSettings, useUnclassifiedCount } from '../../data/hooks'
+import { useAccounts, useCategoryMap, useCategories, useFilteredMovements, useSettings, useUnclassifiedCount } from '../../data/hooks'
 import { deleteMovements, recategorize, restoreMovements } from '../../data/repo'
 import { withAlpha } from '../../lib/color'
 import { totals } from '../../model/aggregate'
 import { fmtDate, fmtMonth, savingsPhrase } from '../../model/format'
 import { dayLabel, foundElsewhere, freshIds, groupByDay, searchEverywhere, type ListItem } from '../../model/movementList'
 import { today } from '../../model/period'
-import type { Movement } from '../../model/types'
+import type { Account, Movement } from '../../model/types'
 import { useUI } from '../../store/ui'
 import { Button, Card, CategoryChip, Money, Stat } from '../../ui/components/primitives'
 import { CategoryIcon } from '../../ui/icons'
 import { useCompact } from '../../ui/useCompact'
+import { AccountIcon } from '../accounts/AccountTile'
 import { offerRule } from '../categories/offerRule'
 import { CategorySelect } from '../categories/CategorySelect'
 import { Welcome } from '../onboarding/Welcome'
@@ -233,7 +234,7 @@ function QuickChips({ fresh }: { fresh: number }) {
         chip(<Sparkles size={13} className="text-accent-2" />, `${fresh} ${fresh === 1 ? 'nuevo' : 'nuevos'} del banco`, () =>
           setFilters({ origin: 'new', period: { preset: 'all' } }),
         )}
-      {unclassified > 0 && chip(<Gamepad2 size={13} className="text-accent-2" />, `${unclassified} sin clasificar`, () => navigate('clasificar'))}
+      {unclassified > 0 && chip(<ListChecks size={13} className="text-accent-2" />, `${unclassified} sin clasificar`, () => navigate('clasificar'))}
     </div>
   )
 }
@@ -277,6 +278,7 @@ function MovementCards({
   onOpen: (id: string) => void
 }) {
   const catMap = useCategoryMap()
+  const accounts = useAccountMap()
   const list = useRef<HTMLDivElement>(null)
   const byDay = sort.key === 'date'
   const items = useMemo<ListItem[]>(() => (byDay ? groupByDay(rows) : rows.map((movement) => ({ type: 'movement', movement }))), [rows, byDay])
@@ -372,6 +374,7 @@ function MovementCards({
                   <span className="truncate">
                     {!byDay && `${fmtDate(shownDate(m))} · `}
                     {cat?.name ?? 'Sin categoría'}
+                    {accounts.size > 1 && m.accountId && ` · ${accounts.get(m.accountId)?.name ?? ''}`}
                     {m.realDate && ` · cuenta en ${bookedMonth(m)}`}
                   </span>
                 </span>
@@ -405,6 +408,7 @@ function MovementTable({
   onOpen: (id: string) => void
 }) {
   const catMap = useCategoryMap()
+  const accounts = useAccountMap()
   const parent = useRef<HTMLDivElement>(null)
   const v = useVirtualizer({ count: rows.length, getScrollElement: () => parent.current, estimateSize: () => 52, overscan: 12 })
 
@@ -467,7 +471,7 @@ function MovementTable({
                 </span>
                 <span className="min-w-0">
                   <span className="flex items-center gap-1.5">
-                    <OriginIcon m={m} />
+                    <SourceIcon m={m} account={accounts.get(m.accountId ?? '')} />
                     <span className="truncate">{m.concept}</span>
                     {fresh.has(m.id) && (
                       <span className="shrink-0 rounded-full bg-accent-2/15 px-1.5 text-[11px] font-semibold text-accent-2 uppercase">nuevo</span>
@@ -491,12 +495,24 @@ function MovementTable({
 const ORIGIN_ICON = { bank: Landmark, manual: PenLine, import: FileSpreadsheet, sample: FileSpreadsheet } as const
 const ORIGIN_TITLE = { bank: 'Del banco', manual: 'Apuntado a mano', import: 'Importado', sample: 'Ejemplo' } as const
 
-/** De dónde viene cada movimiento, de un vistazo: banco, a mano o importado. */
-function OriginIcon({ m }: { m: Movement }) {
+/** De qué cuenta es, con su icono y su color; si no está en ninguna, de dónde viene: banco, a mano o importado. */
+function SourceIcon({ m, account }: { m: Movement; account?: Account }) {
+  const origin = ORIGIN_TITLE[m.source]
+  if (account)
+    return (
+      <span title={`${account.name} · ${origin}`}>
+        <AccountIcon account={account} className="h-6 w-6 !rounded-md" size={13} />
+      </span>
+    )
   const Icon = ORIGIN_ICON[m.source]
   return (
-    <span title={ORIGIN_TITLE[m.source]} className="shrink-0 text-ink-faint">
+    <span title={origin} className="flex h-6 w-6 shrink-0 items-center justify-center text-ink-faint">
       <Icon size={13} />
     </span>
   )
+}
+
+function useAccountMap() {
+  const accounts = useAccounts()
+  return useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts])
 }

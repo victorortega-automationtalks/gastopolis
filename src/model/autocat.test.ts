@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { autoContext, classify, findCategory, planAutoAssign } from './autocat'
+import { autoContext, classify, findCategory } from './autocat'
 
 const mv = (concept: string, amount: number, date = '2026-05-10') => ({ concept, amount, date })
 const name = (concept: string, amount: number, ctx = autoContext([])) => classify({ concept, amount }, ctx)?.name
@@ -63,6 +63,8 @@ describe('clasificación automática', () => {
       mv('INGRESO BIZUM - Ana Garcia', 10),
     ])
     expect(ctx.selfTokens.sort()).toEqual(['ana', 'garcia'])
+    // Una compra y su devolución en una tienda con nombre de persona no son un traspaso.
+    expect(autoContext([mv('Zapatos Lola', -60), mv('Zapatos Lola', 60)]).selfTokens).toEqual([])
     expect(name('T012-Ana Garcia Lopez', -200, ctx)).toBe('Traspasos entre mis cuentas')
     expect(name('Garcia Lopez Ana', 80, ctx)).toBe('Traspasos entre mis cuentas')
     // Otra persona con tu apellido, o una compra con tu nombre, no.
@@ -77,24 +79,5 @@ describe('clasificación automática', () => {
     ]
     expect(findCategory(classify({ concept: 'Mercadona', amount: -5 })!, cats)).toBe('c1')
     expect(findCategory(classify({ concept: 'Repsol', amount: -5 })!, cats)).toBeUndefined()
-  })
-
-  it('el plan solo toca lo del banco que sigue sin clasificar, agrupado', () => {
-    const base = { date: '2026-05-01', source: 'bank' as const }
-    const ms = [
-      { ...base, id: '1', concept: 'Mercadona', amount: -10, categoryId: 'sin' },
-      { ...base, id: '2', concept: 'Mercadona', amount: -20, categoryId: 'sin' },
-      { ...base, id: '3', concept: 'Lidl', amount: -5, categoryId: 'sin' },
-      { ...base, id: '4', concept: 'Mercadona', amount: -7, categoryId: 'ocio' },
-      { ...base, id: '5', concept: 'Dinero', amount: -50, categoryId: 'sin' },
-      { ...base, id: '6', concept: 'Mercadona', amount: -9, categoryId: 'sin', source: 'manual' as const },
-      { ...base, id: '7', concept: 'Intereses Cta.', amount: 2, categoryId: 'otros' },
-    ]
-    const plan = planAutoAssign(ms, [{ id: 'super', name: 'Supermercado', kind: 'expense' }], ['sin', 'otros'])
-    expect(plan.pending).toBe(5)
-    expect(plan.unresolved).toBe(1)
-    const sup = plan.groups.find((g) => g.auto.key === 'supermarket')!
-    expect(sup).toMatchObject({ existingId: 'super', ids: ['1', '2', '3'], total: -35, samples: ['Mercadona', 'Lidl'] })
-    expect(plan.groups.find((g) => g.auto.key === 'interest')).toMatchObject({ existingId: undefined, ids: ['7'] })
   })
 })

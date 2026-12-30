@@ -764,7 +764,8 @@ export function autoContext(movements: Sample[]): AutoContext {
     if (e.named || (e.months.size >= 3 && median >= 600)) payroll.add(k)
     else work.add(k)
   }
-  return { selfTokens: best?.tokens ?? [], payroll, work }
+  // Una compra y su devolución en una tienda con nombre de persona también van y vienen: con dos no basta.
+  return { selfTokens: best && best.n >= 3 ? best.tokens : [], payroll, work }
 }
 
 /**
@@ -821,53 +822,4 @@ export function findCategory(auto: AutoCategory, categories: Pick<Category, 'id'
     if (c) return c.id
   }
   return undefined
-}
-
-export interface AutoGroup {
-  auto: AutoCategory
-  /** Id de la categoría que ya existe, o nada si hay que crearla. */
-  existingId?: string
-  ids: string[]
-  total: number
-  /** Conceptos de ejemplo, los más repetidos. */
-  samples: string[]
-}
-
-/**
- * Propuesta del botón «Asignar automáticamente»: solo movimientos del banco que siguen en las categorías de reserva
- * («Sin clasificar», «Otros ingresos»); lo que ya has clasificado tú no se toca.
- */
-export function planAutoAssign(
-  movements: Pick<Movement, 'id' | 'concept' | 'amount' | 'date' | 'categoryId' | 'source'>[],
-  categories: Pick<Category, 'id' | 'name' | 'kind'>[],
-  fallbackIds: string[],
-): { groups: AutoGroup[]; pending: number; unresolved: number } {
-  const ctx = autoContext(movements)
-  const fallback = new Set(fallbackIds)
-  const pending = movements.filter((m) => m.source === 'bank' && fallback.has(m.categoryId))
-  const groups = new Map<string, AutoGroup & { counts: Map<string, number> }>()
-  let unresolved = 0
-  for (const m of pending) {
-    const auto = classify(m, ctx)
-    const existingId = auto && findCategory(auto, categories)
-    if (!auto || (existingId && fallback.has(existingId))) {
-      unresolved++
-      continue
-    }
-    const g = groups.get(auto.key) ?? { auto, existingId, ids: [] as string[], total: 0, samples: [] as string[], counts: new Map<string, number>() }
-    g.ids.push(m.id)
-    g.total += m.amount
-    g.counts.set(m.concept, (g.counts.get(m.concept) ?? 0) + 1)
-    groups.set(auto.key, g)
-  }
-  const out = [...groups.values()].map(({ counts, ...g }) => ({
-    ...g,
-    total: Math.round(g.total * 100) / 100,
-    samples: [...counts]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 4)
-      .map(([c]) => c),
-  }))
-  out.sort((a, b) => b.ids.length - a.ids.length)
-  return { groups: out, pending: pending.length, unresolved }
 }

@@ -10,33 +10,39 @@ import Dexie from 'dexie'
 import {
   addContribution,
   addMovement,
+  applyBankSync,
   applyImport,
   applyRulesToExisting,
+  assignAccount,
+  bankFallbacks,
+  classifyMany,
+  createAccount,
   createGoal,
   createRule,
+  createStarterCategories,
   decideLeak,
-  deleteScenario,
-  saveScenario,
-  getSettings,
-  moveRule,
+  deleteAccount,
   deleteCategory,
+  deleteMovements,
+  deleteScenario,
   exportBackup,
+  getSettings,
   loadSample,
+  moveAccount,
+  moveRule,
   recategorize,
   removeSample,
   resetAll,
   restoreBackup,
+  restoreMovements,
+  saveBankSecret,
+  saveScenario,
+  setAccountBalance,
   setCategoryKind,
+  undoClassify,
   undoImport,
   updateCategory,
   validateBackup,
-  applyBankSync,
-  bankFallbacks,
-  createAccount,
-  deleteAccount,
-  restoreMovements,
-  saveBankSecret,
-  createStarterCategories,
 } from './repo'
 import { buildSample } from './sample'
 import { DEFAULT_ASSUMPTIONS } from '../model/lab'
@@ -368,6 +374,64 @@ describe('cuentas y banco', () => {
     const back = (await db.movements.get(id))!
     expect(back.date).toBe('2026-09-28')
     expect('realDate' in back).toBe(false)
+  })
+
+  it('el saldo de una cuenta a mano sigue lo que se apunta, y poner en ella lo que no tiene cuenta no lo cambia', async () => {
+    const cat = (await db.categories.toArray()).find((c) => c.kind === 'expense')!
+    const id = await createAccount({ name: 'Cartera', kind: 'cash', icon: 'Coins' })
+    const balance = async () => {
+      const a = (await db.accounts.get(id))!
+      return a.opening! + (await db.movements.filter((m) => m.accountId === id).toArray()).reduce((n, m) => n + m.amount, 0)
+    }
+    await addMovement({ date: '2026-10-01', amount: 10, concept: 'Café', categoryId: cat.id, accountId: id })
+    await setAccountBalance(id, 120.35)
+    expect(await balance()).toBeCloseTo(120.35)
+    await addMovement({ date: '2026-10-02', amount: 20, concept: 'Cine', categoryId: cat.id, accountId: id })
+    expect(await balance()).toBeCloseTo(100.35)
+    await addMovement({ date: '2026-09-02', amount: 7, concept: 'Importado', categoryId: cat.id })
+    const loose = await db.movements.filter((m) => !m.accountId).count()
+    expect(loose).toBeGreaterThan(0)
+    const ids = await assignAccount(id)
+    expect([ids.length, await db.movements.filter((m) => !m.accountId).count()]).toEqual([loose, 0])
+    expect(await balance()).toBeCloseTo(100.35)
+    await assignAccount(id, 'out', ids)
+    expect(await db.movements.filter((m) => !m.accountId).count()).toBe(loose)
+    expect(await balance()).toBeCloseTo(100.35)
+    await setAccountBalance(id, undefined)
+    expect((await db.accounts.get(id))!.opening).toBeUndefined()
+    await deleteAccount(id, true)
+  })
+
+  it('las cuentas se reordenan', async () => {
+    const before = (await db.accounts.orderBy('order').toArray()).map((a) => a.id)
+    const x = await createAccount({ name: 'X', kind: 'other' })
+    const y = await createAccount({ name: 'Y', kind: 'other' })
+    await moveAccount(y, -1)
+    await moveAccount(x, 1)
+    expect((await db.accounts.orderBy('order').toArray()).map((a) => a.id)).toEqual([...before, y, x])
+    await deleteAccount(x)
+    await deleteAccount(y)
+  })
+
+  it('clasifica varios grupos de una vez, sin repetir reglas, y se deshace entero', async () => {
+    const cats = await db.categories.toArray()
+    const [c1, c2] = cats.filter((c) => c.kind === 'expense')
+    const ids = await Promise.all(['Zeta 1', 'Zeta 2', 'Yota'].map((concept) => addMovement({ date: '2026-10-01', amount: 5, concept, categoryId: c1.id })))
+    const before = (await db.movements.bulkGet(ids)).map((m) => m!)
+    const rules = await db.rules.count()
+    const rule = { matchType: 'contains' as const, pattern: 'zeta' }
+    const made = await classifyMany([
+      { ids: ids.slice(0, 2), categoryId: c2.id, rule },
+      { ids: ids.slice(2), auto: { key: 'x', name: 'Categoría inventada', kind: 'expense' }, rule },
+    ])
+    expect(made.map((r) => !!r)).toEqual([true, false])
+    expect(await db.rules.count()).toBe(rules + 1)
+    const nueva = (await db.categories.toArray()).find((c) => c.name === 'Categoría inventada')!
+    expect((await db.movements.bulkGet(ids)).map((m) => m!.categoryId)).toEqual([c2.id, c2.id, nueva.id])
+    await undoClassify(before, made)
+    expect(await db.movements.bulkGet(ids)).toEqual(before)
+    expect(await db.rules.count()).toBe(rules)
+    await deleteMovements(ids)
   })
 
   it('quitar una cuenta conserva sus movimientos (sin cuenta) o los borra, según se pida', async () => {
