@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { useWidth } from '../useWidth'
 import { bands, columnPath, labelEvery, linear, niceTicks, placeLabels } from './scale'
 
 /**
@@ -29,19 +30,6 @@ const textW = (s: string) => s.length * 6.2
 
 /** Ancho del eje y: el de la etiqueta más larga (con su signo), para que no se corte por la izquierda. */
 const axisWidth = (ticks: number[], format: (v: number) => string) => Math.ceil(Math.max(...ticks.map((t) => textW(format(t))))) + 12
-
-function useWidth(): [React.RefObject<HTMLDivElement | null>, number] {
-  const ref = useRef<HTMLDivElement>(null)
-  const [w, setW] = useState(0)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const ro = new ResizeObserver(([e]) => setW(Math.round(e.contentRect.width)))
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-  return [ref, w]
-}
 
 function Legend({ series }: { series: Series[] }) {
   if (series.length < 2) return null

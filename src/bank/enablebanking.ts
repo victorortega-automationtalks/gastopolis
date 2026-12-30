@@ -1,3 +1,6 @@
+import { realCurrency } from '../model/accounts'
+import type { BankLink } from '../model/types'
+
 /**
  * Cliente de la API de Enable Banking (lectura de cuentas por PSD2). No sabe de red: recibe un `transport` que hace
  * la petición firmada (en Windows, el lado Rust de la app; en los tests, un banco simulado). Solo cuentas y
@@ -165,12 +168,16 @@ export function ebClient(transport: EbTransport) {
       }
       return out
     },
-    async balance(uid: string): Promise<{ amount: number; date: string } | undefined> {
+    async balance(uid: string): Promise<BankLink['balance']> {
       const r = await call<{ balances?: EbBalance[] }>({ method: 'GET', path: `/accounts/${encodeURIComponent(uid)}/balances` })
       // Mejor el disponible o el contable de cierre; si no, el primero que haya.
       const pick = ['ITAV', 'CLAV', 'ITBD', 'CLBD', 'XPCD'].map((t) => r.balances?.find((b) => b.balance_type === t)).find(Boolean) ?? r.balances?.[0]
       if (!pick) return undefined
-      return { amount: Number(pick.balance_amount.amount), date: pick.reference_date ?? new Date().toISOString().slice(0, 10) }
+      return {
+        amount: Number(pick.balance_amount.amount),
+        date: pick.reference_date ?? new Date().toISOString().slice(0, 10),
+        currency: realCurrency(pick.balance_amount.currency),
+      }
     },
   }
 }

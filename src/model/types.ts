@@ -61,7 +61,7 @@ export interface BankLink {
   /** Hasta qué día (incluido) están ya traídos los movimientos. */
   syncedThrough?: ISODate
   lastError?: string
-  balance?: { amount: number; date: string }
+  balance?: { amount: number; date: string; currency?: string }
 }
 
 /** Credencial de la aplicación de Enable Banking del usuario. Solo en este dispositivo: no va en las copias. */

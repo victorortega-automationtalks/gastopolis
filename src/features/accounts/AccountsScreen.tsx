@@ -5,6 +5,7 @@ import { bankEnabled, syncAccounts } from '../../bank/run'
 import { manualSync, MIN_AUTO_HOURS } from '../../bank/sync'
 import { useBankSecret, useSettings } from '../../data/hooks'
 import { assignAccount, deleteBankSecret, saveSettings } from '../../data/repo'
+import { accountCurrency } from '../../model/accounts'
 import type { Account } from '../../model/types'
 import { useUI } from '../../store/ui'
 import { Button, Card, Field, Money, Segmented } from '../../ui/components/primitives'
@@ -19,6 +20,7 @@ import { useOverview } from './useOverview'
 /** Cuentas: cuánto tienes y dónde. Cada una se personaliza con su lápiz; lo técnico del banco va plegado debajo. */
 export function AccountsScreen() {
   const { accounts, byId, total, uncounted, loose } = useOverview()
+  const { currency } = useSettings()
   const secret = useBankSecret()
   const toast = useUI((s) => s.toast)
   const setFilters = useUI((s) => s.setFilters)
@@ -62,7 +64,14 @@ export function AccountsScreen() {
               <>
                 <div className="text-sm text-ink-muted">Tienes en total</div>
                 <Money value={total} className="text-3xl font-semibold tracking-tight" />
-                {uncounted.length > 0 && <div className="mt-0.5 text-xs text-ink-muted">Sin contar {uncounted.map((a) => a.name).join(', ')}</div>}
+                {uncounted.length > 0 && (
+                  <div className="mt-0.5 text-xs text-ink-muted">
+                    Sin contar{' '}
+                    {uncounted
+                      .map((a) => `${a.name} (${byId.get(a.id)!.balance === null ? 'falta el saldo' : `en ${accountCurrency(a, currency)}`})`)
+                      .join(', ')}
+                  </div>
+                )}
               </>
             ) : (
               <>

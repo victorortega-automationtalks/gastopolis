@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classifyRows, groupKey, pendingGroups } from './classify'
+import { classifyRows, fitOptions, groupKey, pendingGroups, popularCategories } from './classify'
 import { longDate } from './format'
 
 const cats = [
@@ -56,7 +56,8 @@ describe('Clasificar', () => {
 
   it('lo que reconoce el catálogo es seguro aunque haya que crear la categoría', () => {
     const [row] = classifyRows([mv('Winamax Es 01', -5, 'sin')], cats, reserve)
-    expect(row).toMatchObject({ sure: true, options: [{ name: 'Apuestas y juego', auto: { key: 'betting' } }] })
+    expect(row).toMatchObject({ sure: true, hints: 1 })
+    expect(row.options[0]).toMatchObject({ name: 'Apuestas y juego', auto: { key: 'betting' } })
     expect(row.options[0].categoryId).toBeUndefined()
   })
 
@@ -71,7 +72,33 @@ describe('Clasificar', () => {
     const rows = classifyRows(ms, cats, reserve)
     expect(rows.filter((r) => r.key.startsWith('kiosko')).map((r) => r.sure)).toEqual([false])
     const [none] = classifyRows([mv('Qwxyz', -9, 'sin'), mv('Mercadona', -9, 'super')], cats, reserve)
-    expect([none.sure, names(none)]).toEqual([false, ['Supermercado']])
+    expect([none.sure, names(none)]).toEqual([false, ['Supermercado', 'Gasolina', 'Ocio']])
+  })
+
+  it('las populares: por comercios distintos, sin Bizum, y las que nunca has usado al final', () => {
+    const all = [...cats, { id: 'tras', name: 'Traspasos', kind: 'transfer' as const }, { id: 'viajes', name: 'Viajes', kind: 'expense' as const }]
+    const ms = [
+      ...[1, 2, 3, 4, 5].map(() => mv('Traspaso Hucha', -50, 'tras')),
+      ...['cena', 'regalo', 'padel'].map((c) => mv(`Bizum ${c}`, -5, 'viajes')),
+      mv('Mercadona', -10, 'super'),
+      mv('Lidl', -10, 'super'),
+      mv('Repsol', -10, 'gas'),
+      mv('Zurbarambla', -10, 'sin'),
+    ]
+    const p = popularCategories(ms, all, reserve)
+    expect(p.expense).toEqual(['super', 'tras', 'gas', 'ocio', 'viajes'])
+    expect(p.income).toEqual(['nomina', 'tras'])
+  })
+
+  it('en la fila ampliada cada categoría tiene su hueco; lo propio que no cabe ocupa el último', () => {
+    const o = (id: string) => ({ categoryId: id, name: id })
+    const popular = ['a', 'b', 'c', 'd', 'e'].map(o)
+    const ids = (own: string[], slots: number) => fitOptions(popular, own.map(o), slots).map((x) => x.categoryId)
+    expect(ids([], 3)).toEqual(['a', 'b', 'c'])
+    expect(ids(['b'], 3)).toEqual(['a', 'b', 'c'])
+    expect(ids(['e'], 3)).toEqual(['a', 'b', 'e'])
+    expect(ids(['c', 'e'], 3)).toEqual(['a', 'c', 'e'])
+    expect(ids(['z'], 9)).toEqual(['a', 'b', 'c', 'd', 'e', 'z'])
   })
 
   it('un traspaso que solo se deduce de tu nombre se propone, pero hay que confirmarlo', () => {
