@@ -153,7 +153,7 @@ export function RiverChart({
             )}
             <span className="min-w-0 leading-tight">
               <span className={clsx('block truncate font-medium', compact ? 'text-[11px]' : 'text-sm')}>{n.data.label}</span>
-              {!tiny && <span className={clsx('num block truncate text-ink-muted', compact ? 'text-[10px]' : 'text-xs')}>{money(n.data.value)}</span>}
+              {!tiny && <span className={clsx('num block truncate text-ink-muted', compact ? 'text-[11px]' : 'text-xs')}>{money(n.data.value)}</span>}
             </span>
           </button>
         )

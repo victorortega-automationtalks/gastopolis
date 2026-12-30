@@ -48,7 +48,7 @@ function SectionView({ s, fmt, maxRows }: { s: Section; fmt: CellFormat; maxRows
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
         {s.items.map((k) => (
           <div key={k.label} className="min-w-0 rounded-xl bg-surface-2 px-3 py-2.5">
-            <div className="truncate text-[10px] font-medium tracking-wider text-ink-faint uppercase">{k.label}</div>
+            <div className="truncate text-[11px] font-medium tracking-wider text-ink-faint uppercase">{k.label}</div>
             <div className={clsx('num truncate text-lg font-semibold', TONE_CLASS[k.tone ?? 'neutral'])}>{formatCell(k.value, k.type, fmt)}</div>
             {k.sub && <div className="line-clamp-2 text-xs text-ink-muted">{k.sub}</div>}
           </div>
@@ -75,8 +75,9 @@ function SectionView({ s, fmt, maxRows }: { s: Section; fmt: CellFormat; maxRows
       <div>
         <h4 className="mb-2 text-sm font-medium">{s.title}</h4>
         <div className="space-y-1.5">
-          {s.items.map((it) => (
-            <div key={it.label} className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)] items-center gap-3 text-xs">
+          {/* Por posición: el nombre se puede repetir («Sin categoría» mientras cargan) y dejaría filas fantasma. */}
+          {s.items.map((it, i) => (
+            <div key={i} className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)] items-center gap-3 text-xs">
               <span className="truncate text-ink-muted">{it.label}</span>
               <span className="flex min-w-0 items-center gap-2">
                 <span className="h-2.5 rounded-r" style={{ width: `${(it.value / max) * 75}%`, background: it.color }} />

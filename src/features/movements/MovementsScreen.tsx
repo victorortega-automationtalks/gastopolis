@@ -1,16 +1,20 @@
 import { shownDate } from '../../model/payday'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import clsx from 'clsx'
-import { ArrowDown, ArrowUp, FileSpreadsheet, Landmark, PenLine, Sparkles, Trash2, X } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
-import { useAccounts, useCategoryMap, useFilteredMovements, useSettings } from '../../data/hooks'
+import { ArrowDown, ArrowUp, Check, FileSpreadsheet, Gamepad2, Landmark, ListChecks, PenLine, Search, Sparkles, Trash2, X } from 'lucide-react'
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCategoryMap, useCategories, useFilteredMovements, useSettings, useUnclassifiedCount } from '../../data/hooks'
 import { deleteMovements, recategorize, restoreMovements } from '../../data/repo'
+import { withAlpha } from '../../lib/color'
 import { totals } from '../../model/aggregate'
 import { fmtDate, fmtMonth, savingsPhrase } from '../../model/format'
-import { NEW_DAYS, NO_ACCOUNT, type Origin } from '../../model/period'
+import { dayLabel, foundElsewhere, freshIds, groupByDay, searchEverywhere, type ListItem } from '../../model/movementList'
+import { today } from '../../model/period'
 import type { Movement } from '../../model/types'
 import { useUI } from '../../store/ui'
 import { Button, Card, CategoryChip, Money, Stat } from '../../ui/components/primitives'
+import { CategoryIcon } from '../../ui/icons'
+import { useCompact } from '../../ui/useCompact'
 import { offerRule } from '../categories/offerRule'
 import { CategorySelect } from '../categories/CategorySelect'
 import { Welcome } from '../onboarding/Welcome'
@@ -22,10 +26,22 @@ export function MovementsScreen() {
   const catMap = useCategoryMap()
   const settings = useSettings()
   const editMovement = useUI((s) => s.editMovement)
-  const resetFilters = useUI((s) => s.resetFilters)
+  const categories = useCategories()
+  const filters = useUI((s) => s.filters)
+  const setFilters = useUI((s) => s.setFilters)
+  const compact = useCompact()
   const toast = useUI((s) => s.toast)
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'date', dir: -1 })
+  const [sort, setSort] = useState<Sort>({ key: 'date', dir: -1 })
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  // En el móvil las casillas solo aparecen al pulsar «Seleccionar»: el sitio es para el concepto.
+  const [selecting, setSelecting] = useState(false)
+  const stopSelecting = () => {
+    setSelected(new Set())
+    setSelecting(false)
+  }
+  const [now] = useState(() => Date.now())
+  const fresh = useMemo(() => freshIds(all, now), [all, now])
+  const elsewhere = useMemo(() => foundElsewhere(all, filters, categories, filtered.length, today()), [all, filters, categories, filtered.length])
 
   const rows = useMemo(() => {
     const name = (m: Movement) => catMap.get(m.categoryId)?.name ?? ''
@@ -63,54 +79,77 @@ export function MovementsScreen() {
     const concepts = new Set(selectedRows.map((m) => m.conceptKey))
     if (target && concepts.size === 1) offerRule(toast, selectedRows[0].concept, target.id, target.name, message)
     else toast(message)
-    setSelected(new Set())
+    stopSelecting()
   }
   const bulkDelete = async () => {
     const backup = selectedRows
     await deleteMovements([...selected])
-    setSelected(new Set())
+    stopSelecting()
     toast(`${backup.length} movimientos borrados`, 'info', { label: 'Deshacer', run: () => void restoreMovements(backup) })
   }
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
-      <Card className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-5 sm:p-5">
-        <Stat label="Movimientos">
-          <span className="num">{t.count.toLocaleString('es-ES')}</span>
-        </Stat>
-        <Stat label="Ingresos">
-          <Money value={t.income} kind="income" />
-        </Stat>
-        <Stat label="Gastos">
-          <Money value={-t.expense} kind="expense" />
-        </Stat>
-        <Stat label="Balance" sub={t.savingsRate != null ? savingsPhrase(t.savingsRate, settings.locale) : undefined}>
-          <Money value={t.net} kind="auto" signed />
-        </Stat>
-        <Stat label="Transferencias" sub={t.transfer < 0 ? 'Apartado a ahorro/inversión' : t.transfer > 0 ? 'Retirado de ahorro' : undefined}>
-          <Money value={t.transfer} kind="transfer" signed />
-        </Stat>
-      </Card>
+      {compact ? (
+        <Card className="grid grid-cols-3 gap-3 px-4 py-3">
+          {(
+            [
+              ['Gastos', -t.expense, 'expense'],
+              ['Ingresos', t.income, 'income'],
+              ['Balance', t.net, 'auto'],
+            ] as const
+          ).map(([label, value, kind]) => (
+            <div key={label} className="min-w-0">
+              <div className="text-xs text-ink-muted">{label}</div>
+              <Money value={value} kind={kind} className="block truncate text-[13px] font-semibold tracking-tight" />
+            </div>
+          ))}
+        </Card>
+      ) : (
+        <Card className="grid grid-cols-5 gap-4 p-5">
+          <Stat label="Movimientos">
+            <span className="num">{t.count.toLocaleString('es-ES')}</span>
+          </Stat>
+          <Stat label="Ingresos">
+            <Money value={t.income} kind="income" />
+          </Stat>
+          <Stat label="Gastos">
+            <Money value={-t.expense} kind="expense" />
+          </Stat>
+          <Stat label="Balance" sub={t.savingsRate != null ? savingsPhrase(t.savingsRate, settings.locale) : undefined}>
+            <Money value={t.net} kind="auto" signed />
+          </Stat>
+          <Stat label="Transferencias" sub={t.transfer < 0 ? 'Apartado a ahorro/inversión' : t.transfer > 0 ? 'Retirado de ahorro' : undefined}>
+            <Money value={t.transfer} kind="transfer" signed />
+          </Stat>
+        </Card>
+      )}
 
-      <AccountFilter />
-      <OriginFilter all={all} />
+      <QuickChips fresh={fresh.size} />
 
-      {selected.size > 0 && (
+      {(selected.size > 0 || selecting) && (
         <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-accent/40 bg-surface-solid px-3 py-2 shadow-lg">
-          <button onClick={() => setSelected(new Set())} className="rounded p-1 text-ink-muted hover:text-ink" aria-label="Quitar selección">
+          <button onClick={stopSelecting} className="flex items-center justify-center rounded p-1 text-ink-muted hover:text-ink" aria-label="Quitar selección">
             <X size={16} />
           </button>
-          <span className="text-sm">
-            {selected.size} seleccionados · <Money value={selTotal} kind="auto" />
+          <span className="text-sm max-sm:basis-[calc(100%-4rem)]">
+            {selected.size > 0 ? (
+              <>
+                {selected.size} seleccionados · <Money value={selTotal} kind="auto" />
+              </>
+            ) : (
+              'Toca los que quieras cambiar'
+            )}
           </span>
           <CategorySelect
-            className="ml-auto w-56"
+            className="min-w-40 flex-1 sm:ml-auto sm:w-56 sm:flex-none"
             value=""
+            disabled={!selected.size}
             onChange={(id) => void bulkRecategorize(id)}
             placeholder="Mover a categoría…"
             aria-label="Mover a categoría"
           />
-          <Button size="sm" variant="danger" onClick={bulkDelete}>
+          <Button size="sm" variant="danger" disabled={!selected.size} onClick={bulkDelete}>
             <Trash2 size={14} /> Borrar
           </Button>
         </div>
@@ -118,34 +157,255 @@ export function MovementsScreen() {
 
       {filtered.length === 0 ? (
         <Card className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-          <p className="text-ink-muted">Ningún movimiento coincide con los filtros.</p>
-          <Button onClick={resetFilters}>Quitar filtros</Button>
+          {elsewhere > 0 ? (
+            <>
+              <p className="text-ink-muted">
+                Aquí no hay nada con «{filters.search.trim()}», pero {elsewhere === 1 ? 'hay 1 movimiento' : `hay ${elsewhere} movimientos`} en el resto de tu
+                historial.
+              </p>
+              <Button variant="primary" onClick={() => setFilters(searchEverywhere(filters))}>
+                <Search size={15} /> {elsewhere === 1 ? 'Verlo' : `Ver los ${elsewhere}`}
+              </Button>
+            </>
+          ) : filters.search.trim() ? (
+            <>
+              <p className="text-ink-muted">No hay nada con «{filters.search.trim()}» en todo tu historial.</p>
+              <Button onClick={() => setFilters({ search: '' })}>Borrar la búsqueda</Button>
+            </>
+          ) : (
+            <>
+              <p className="text-ink-muted">Ningún movimiento coincide con los filtros.</p>
+              <Button onClick={() => setFilters(searchEverywhere(filters))}>Ver todo el historial</Button>
+            </>
+          )}
         </Card>
       ) : (
-        <MovementTable rows={rows} sort={sort} onSort={toggleSort} selected={selected} onToggle={toggle} onOpen={(id) => editMovement(id)} />
+        <>
+          {elsewhere > 0 && (
+            <button
+              onClick={() => setFilters(searchEverywhere(filters))}
+              className="flex items-center gap-1.5 self-start text-sm font-medium text-accent-2 hover:underline"
+            >
+              <Search size={14} /> Hay {elsewhere} más en el resto de tu historial: ver todos
+            </button>
+          )}
+          {compact ? (
+            <MovementCards
+              rows={rows}
+              sort={sort}
+              onSort={setSort}
+              fresh={fresh}
+              selecting={selecting}
+              onSelecting={() => (selecting ? stopSelecting() : setSelecting(true))}
+              selected={selected}
+              onToggle={toggle}
+              onOpen={(id) => editMovement(id)}
+            />
+          ) : (
+            <MovementTable rows={rows} sort={sort} onSort={toggleSort} fresh={fresh} selected={selected} onToggle={toggle} onOpen={(id) => editMovement(id)} />
+          )}
+        </>
       )}
     </div>
   )
 }
 
-function MovementTable({
+/** Lo que suele traerte aquí: lo que acaba de llegar del banco y lo que falta por clasificar. Solo si hay algo. */
+function QuickChips({ fresh }: { fresh: number }) {
+  const setFilters = useUI((s) => s.setFilters)
+  const navigate = useUI((s) => s.navigate)
+  const origin = useUI((s) => s.filters.origin)
+  const unclassified = useUnclassifiedCount()
+  const showFresh = fresh > 0 && origin !== 'new'
+  if (!showFresh && !unclassified) return null
+  const chip = (icon: ReactNode, label: string, onClick: () => void) => (
+    <button
+      onClick={onClick}
+      className="flex items-center gap-1.5 rounded-full border border-line bg-surface-2 px-3 py-1.5 text-xs font-medium text-ink transition hover:border-line-strong"
+    >
+      {icon}
+      {label}
+    </button>
+  )
+  return (
+    <div className="flex flex-wrap gap-2">
+      {showFresh &&
+        chip(<Sparkles size={13} className="text-accent-2" />, `${fresh} ${fresh === 1 ? 'nuevo' : 'nuevos'} del banco`, () =>
+          setFilters({ origin: 'new', period: { preset: 'all' } }),
+        )}
+      {unclassified > 0 && chip(<Gamepad2 size={13} className="text-accent-2" />, `${unclassified} sin clasificar`, () => navigate('clasificar'))}
+    </div>
+  )
+}
+
+type Sort = { key: SortKey; dir: 1 | -1 }
+const SORTS: { value: string; label: string; sort: Sort }[] = [
+  { value: 'new', label: 'Más recientes', sort: { key: 'date', dir: -1 } },
+  { value: 'old', label: 'Más antiguos', sort: { key: 'date', dir: 1 } },
+  { value: 'spent', label: 'Gastos más altos', sort: { key: 'amount', dir: 1 } },
+  { value: 'earned', label: 'Ingresos más altos', sort: { key: 'amount', dir: -1 } },
+  { value: 'concept', label: 'Por concepto', sort: { key: 'concept', dir: 1 } },
+  { value: 'category', label: 'Por categoría', sort: { key: 'category', dir: 1 } },
+]
+
+const DAY_HEIGHT = 40
+const ROW_HEIGHT = 60
+
+/**
+ * Lista del móvil: el concepto entero en una línea y la categoría debajo, agrupada por días. Se desplaza con la página
+ * (sin una caja con su propio desplazamiento dentro, que atrapa el dedo).
+ */
+function MovementCards({
   rows,
   sort,
   onSort,
+  fresh,
+  selecting,
+  onSelecting,
   selected,
   onToggle,
   onOpen,
 }: {
   rows: Movement[]
-  sort: { key: SortKey; dir: 1 | -1 }
+  sort: Sort
+  onSort: (s: Sort) => void
+  fresh: Set<string>
+  selecting: boolean
+  onSelecting: () => void
+  selected: Set<string>
+  onToggle: (id: string) => void
+  onOpen: (id: string) => void
+}) {
+  const catMap = useCategoryMap()
+  const list = useRef<HTMLDivElement>(null)
+  const byDay = sort.key === 'date'
+  const items = useMemo<ListItem[]>(() => (byDay ? groupByDay(rows) : rows.map((movement) => ({ type: 'movement', movement }))), [rows, byDay])
+  const now = today()
+
+  // Dónde empieza la lista dentro de la página: cambia con lo que hay encima (avisos, selección…).
+  const [offset, setOffset] = useState(0)
+  useLayoutEffect(() => {
+    const el = list.current
+    const main = el?.closest('main')
+    if (!el || !main) return
+    const measure = () => setOffset(Math.round(el.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop))
+    measure()
+    const ro = new ResizeObserver(measure)
+    for (const child of main.firstElementChild?.children ?? []) if (!child.contains(el)) ro.observe(child)
+    return () => ro.disconnect()
+  }, [selecting, rows])
+
+  const v = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => list.current?.closest('main') ?? null,
+    estimateSize: (i) => (items[i].type === 'day' ? DAY_HEIGHT : ROW_HEIGHT),
+    getItemKey: (i) => {
+      const it = items[i]
+      return it.type === 'day' ? `d:${it.date}` : it.movement.id
+    },
+    overscan: 10,
+    scrollMargin: offset,
+  })
+
+  return (
+    <div>
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <select
+          className="field w-auto py-1"
+          value={SORTS.find((s) => s.sort.key === sort.key && s.sort.dir === sort.dir)?.value ?? 'new'}
+          onChange={(e) => onSort(SORTS.find((s) => s.value === e.target.value)!.sort)}
+          aria-label="Ordenar"
+        >
+          {SORTS.map((s) => (
+            <option key={s.value} value={s.value}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+        <Button variant="ghost" onClick={onSelecting}>
+          {selecting ? (
+            'Listo'
+          ) : (
+            <>
+              <ListChecks size={16} /> Seleccionar
+            </>
+          )}
+        </Button>
+      </div>
+      <div ref={list} className="relative" style={{ height: v.getTotalSize() }}>
+        {v.getVirtualItems().map((item) => {
+          const it = items[item.index]
+          const style = { top: item.start - offset, height: item.size }
+          if (it.type === 'day')
+            return (
+              <div key={item.key} className="absolute inset-x-0 flex items-end justify-between px-1 pb-1.5 text-xs" style={style}>
+                <span className="font-semibold text-ink-muted">{dayLabel(it.date, now)}</span>
+                {it.spent > 0 && <Money value={-it.spent} className="text-ink-faint" />}
+              </div>
+            )
+          const m = it.movement
+          const cat = catMap.get(m.categoryId)
+          const color = cat?.color ?? '#888888'
+          const isSel = selected.has(m.id)
+          return (
+            <button
+              key={item.key}
+              onClick={() => (selecting ? onToggle(m.id) : onOpen(m.id))}
+              aria-pressed={selecting ? isSel : undefined}
+              className={clsx('absolute inset-x-0 flex items-center gap-3 border-b border-line/60 px-1 text-left', isSel && 'bg-accent/10')}
+              style={style}
+            >
+              <span
+                className={clsx(
+                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl',
+                  selecting ? 'border-2 text-white' : 'chip-ink',
+                  selecting && (isSel ? 'border-cta-1 bg-cta-1' : 'border-line-strong'),
+                )}
+                style={selecting ? undefined : ({ '--c': color, background: withAlpha(color, 0.15) } as CSSProperties)}
+              >
+                {selecting ? isSel && <Check size={18} /> : <CategoryIcon name={cat?.icon ?? 'CircleDashed'} size={17} />}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[15px] font-medium">{m.concept}</span>
+                <span className="flex items-center gap-1.5 text-xs text-ink-muted">
+                  {fresh.has(m.id) && <span className="shrink-0 font-semibold text-accent-2">Nuevo</span>}
+                  <span className="truncate">
+                    {!byDay && `${fmtDate(shownDate(m))} · `}
+                    {cat?.name ?? 'Sin categoría'}
+                    {m.realDate && ` · cuenta en ${bookedMonth(m)}`}
+                  </span>
+                </span>
+              </span>
+              <Money value={m.amount} kind={m.kind} signed={m.kind !== 'expense'} className="shrink-0 text-sm font-medium" />
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+const bookedMonth = (m: Movement) => fmtMonth(m.date.slice(0, 7), true).split(' ')[0]
+
+function MovementTable({
+  rows,
+  sort,
+  onSort,
+  fresh,
+  selected,
+  onToggle,
+  onOpen,
+}: {
+  rows: Movement[]
+  sort: Sort
   onSort: (k: SortKey) => void
+  fresh: Set<string>
   selected: Set<string>
   onToggle: (id: string) => void
   onOpen: (id: string) => void
 }) {
   const catMap = useCategoryMap()
   const parent = useRef<HTMLDivElement>(null)
-  const [freshSince] = useState(() => Date.now() - NEW_DAYS * 86_400_000)
   const v = useVirtualizer({ count: rows.length, getScrollElement: () => parent.current, estimateSize: () => 52, overscan: 12 })
 
   const Head = ({ k, children, className }: { k: SortKey; children: string; className?: string }) => (
@@ -164,18 +424,16 @@ function MovementTable({
 
   return (
     <Card className="overflow-hidden">
-      <div className="grid grid-cols-[2rem_6.5rem_1fr_auto] items-center gap-3 border-b border-line px-3 py-2.5 sm:grid-cols-[2rem_6.5rem_1fr_13rem_8rem]">
+      <div className="grid grid-cols-[2rem_6.5rem_1fr_13rem_8rem] items-center gap-3 border-b border-line px-3 py-2.5">
         <span />
         <Head k="date">Fecha</Head>
         <Head k="concept">Concepto</Head>
-        <Head k="category" className="hidden sm:flex">
-          Categoría
-        </Head>
+        <Head k="category">Categoría</Head>
         <Head k="amount" className="justify-end">
           Importe
         </Head>
       </div>
-      <div ref={parent} className="h-[calc(100dvh-22rem)] min-h-80 overflow-y-auto">
+      <div ref={parent} className="h-[calc(100dvh-19rem)] min-h-80 overflow-y-auto">
         <div style={{ height: v.getTotalSize(), position: 'relative' }}>
           {v.getVirtualItems().map((item) => {
             const m = rows[item.index]
@@ -186,7 +444,7 @@ function MovementTable({
                 key={m.id}
                 onClick={() => onOpen(m.id)}
                 className={clsx(
-                  'absolute inset-x-0 grid cursor-pointer grid-cols-[2rem_6.5rem_1fr_auto] items-center gap-3 border-b border-line/60 px-3 text-sm transition hover:bg-surface-2 sm:grid-cols-[2rem_6.5rem_1fr_13rem_8rem]',
+                  'absolute inset-x-0 grid cursor-pointer grid-cols-[2rem_6.5rem_1fr_13rem_8rem] items-center gap-3 border-b border-line/60 px-3 text-sm transition hover:bg-surface-2',
                   isSel && 'bg-accent/10',
                 )}
                 style={{ top: item.start, height: item.size }}
@@ -199,24 +457,25 @@ function MovementTable({
                   className="h-4 w-4 accent-[var(--accent)]"
                   aria-label={`Seleccionar ${m.concept}`}
                 />
-                <span className="num text-xs text-ink-muted">{fmtDate(shownDate(m))}</span>
-                {m.realDate && (
-                  <span className="block text-[10px] text-accent-2" title="Nómina inteligente: este cobro paga el mes siguiente">
-                    cuenta en {fmtMonth(m.date.slice(0, 7)).split(' ')[0]}
-                  </span>
-                )}
+                <span className="num text-xs text-ink-muted">
+                  {fmtDate(shownDate(m))}
+                  {m.realDate && (
+                    <span className="block font-sans text-[11px] text-accent-2" title="Nómina inteligente: este cobro paga el mes siguiente">
+                      cuenta en {bookedMonth(m)}
+                    </span>
+                  )}
+                </span>
                 <span className="min-w-0">
                   <span className="flex items-center gap-1.5">
                     <OriginIcon m={m} />
                     <span className="truncate">{m.concept}</span>
-                    {m.source === 'bank' && m.createdAt >= freshSince && (
-                      <span className="shrink-0 rounded-full bg-accent-2/15 px-1.5 text-[10px] font-semibold text-accent-2 uppercase">nuevo</span>
+                    {fresh.has(m.id) && (
+                      <span className="shrink-0 rounded-full bg-accent-2/15 px-1.5 text-[11px] font-semibold text-accent-2 uppercase">nuevo</span>
                     )}
                   </span>
-                  <span className="block truncate text-xs text-ink-faint sm:hidden">{cat?.name}</span>
-                  {m.notes && <span className="hidden truncate text-xs text-ink-faint sm:block">{m.notes}</span>}
+                  {m.notes && <span className="block truncate text-xs text-ink-faint">{m.notes}</span>}
                 </span>
-                <span className="hidden min-w-0 sm:block">
+                <span className="min-w-0">
                   <CategoryChip category={cat} />
                 </span>
                 <Money value={m.amount} kind={m.kind} signed={m.kind !== 'expense'} className="text-right" />
@@ -239,83 +498,5 @@ function OriginIcon({ m }: { m: Movement }) {
     <span title={ORIGIN_TITLE[m.source]} className="shrink-0 text-ink-faint">
       <Icon size={13} />
     </span>
-  )
-}
-
-/** Filtro por origen: lo nuevo que ha traído el banco, lo del banco, lo apuntado a mano o lo importado. */
-function OriginFilter({ all }: { all: Movement[] }) {
-  const origin = useUI((s) => s.filters.origin) ?? 'all'
-  const setFilters = useUI((s) => s.setFilters)
-  const [since] = useState(() => Date.now() - NEW_DAYS * 86_400_000)
-  const counts = useMemo(() => {
-    const c = { bank: 0, manual: 0, import: 0, new: 0 }
-    for (const m of all) {
-      if (m.source === 'bank') {
-        c.bank++
-        if (m.createdAt >= since) c.new++
-      } else if (m.source === 'manual') c.manual++
-      else c.import++
-    }
-    return c
-  }, [all, since])
-  if (!counts.bank && !counts.manual) return null
-  const chip = (value: Origin, label: string, n?: number, Icon?: typeof Landmark) => (
-    <button
-      key={value}
-      onClick={() => setFilters({ origin: value })}
-      aria-pressed={origin === value}
-      className={clsx(
-        'flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition',
-        origin === value ? 'border-accent-2 bg-accent-2/10 text-ink' : 'border-line text-ink-muted hover:text-ink',
-      )}
-    >
-      {Icon && <Icon size={12} />}
-      {label}
-      {n !== undefined && <span className="num text-ink-faint">{n}</span>}
-    </button>
-  )
-  return (
-    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar por origen">
-      <span className="mr-1 text-xs text-ink-faint">Origen</span>
-      {chip('all', 'Todo')}
-      {counts.new > 0 && chip('new', 'Nuevo del banco', counts.new, Sparkles)}
-      {counts.bank > 0 && chip('bank', 'Banco', counts.bank, Landmark)}
-      {counts.manual > 0 && chip('manual', 'A mano', counts.manual, PenLine)}
-      {counts.import > 0 && chip('import', 'Importado', counts.import, FileSpreadsheet)}
-    </div>
-  )
-}
-
-/** Filtro por cuenta (si hay cuentas): todas, una o varias, o las que no tienen cuenta. */
-function AccountFilter() {
-  const accounts = useAccounts()
-  const ids = useUI((s) => s.filters.accountIds) ?? []
-  const setFilters = useUI((s) => s.setFilters)
-  if (!accounts.length) return null
-  const toggle = (id: string) => setFilters({ accountIds: ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id] })
-  const chip = (id: string | null, label: string, color?: string) => {
-    const on = id === null ? !ids.length : ids.includes(id)
-    return (
-      <button
-        key={id ?? 'todas'}
-        onClick={() => (id === null ? setFilters({ accountIds: [] }) : toggle(id))}
-        aria-pressed={on}
-        className={clsx(
-          'flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition',
-          on ? 'border-accent-2 bg-accent-2/10 text-ink' : 'border-line text-ink-muted hover:text-ink',
-        )}
-      >
-        {color && <span className="h-2 w-2 rounded-full" style={{ background: color }} />}
-        {label}
-      </button>
-    )
-  }
-  return (
-    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar por cuenta">
-      <span className="mr-1 text-xs text-ink-faint">Cuenta</span>
-      {chip(null, 'Todas')}
-      {accounts.filter((a) => !a.archived).map((a) => chip(a.id, a.name, a.color))}
-      {chip(NO_ACCOUNT, 'Sin cuenta')}
-    </div>
   )
 }

@@ -361,6 +361,7 @@ function GoalForm({ editing, suggested, onClose }: { editing: NonNullable<Editin
   const [initial, setInitial] = useState(String(g?.initial ?? 0))
   const [linked, setLinked] = useState<string[]>(g?.linkedCategoryIds ?? [])
   const [startDate, setStartDate] = useState(g?.startDate ?? today())
+  const [opened] = useState({ name, target, initial })
   const [error, setError] = useState<string | null>(null)
   const transfers = categories.filter((c) => c.kind === 'transfer')
   const ownerOf = (catId: string) => goals.find((x) => x.id !== g?.id && x.linkedCategoryIds.includes(catId))
@@ -406,6 +407,7 @@ function GoalForm({ editing, suggested, onClose }: { editing: NonNullable<Editin
     <Modal
       open
       onClose={onClose}
+      dirty={name !== opened.name || target !== opened.target || initial !== opened.initial}
       title={g ? 'Editar objetivo' : 'Nuevo objetivo'}
       footer={
         <>
@@ -537,6 +539,7 @@ function ContributionForm({ goal, p, money, onClose }: { goal: Goal; p: GoalProg
     <Modal
       open
       onClose={onClose}
+      dirty={Boolean(amount || note)}
       title={`Aportar a «${goal.name}»`}
       footer={
         <>

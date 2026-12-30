@@ -5,7 +5,7 @@ import { paydayShifts } from '../../model/payday'
 import { loadSample, removeSample, resetAll, saveSettings, toCSV, undoImport } from '../../data/repo'
 import { monthName } from '../../model/format'
 import { isNative, saveFile, stamp } from '../../platform'
-import type { Quality, ThemeName } from '../../model/types'
+import type { ImportBatch, Quality, ThemeName } from '../../model/types'
 import { useUI } from '../../store/ui'
 import { Button, Card, Field, Modal, Segmented } from '../../ui/components/primitives'
 import { BackupDialog, RestoreButton } from './backup'
@@ -31,6 +31,7 @@ export function SettingsScreen() {
   const [backingUp, setBackingUp] = useState(false)
   const [confirmReset, setConfirmReset] = useState(false)
   const [resetText, setResetText] = useState('')
+  const [undoing, setUndoing] = useState<ImportBatch | null>(null)
   const hasSample = movements.some((m) => m.source === 'sample')
 
   const exportCsv = async () => {
@@ -166,14 +167,7 @@ export function SettingsScreen() {
                 <span className="min-w-0 flex-1 truncate">{b.fileName}</span>
                 <span className="text-xs text-ink-muted">{new Date(b.importedAt).toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' })}</span>
                 <span className="num w-16 text-right text-xs">{b.count} mov.</span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={async () => {
-                    const n = await undoImport(b.id)
-                    toast(`Deshecha: ${n} movimientos borrados`)
-                  }}
-                >
+                <Button size="sm" variant="ghost" onClick={() => setUndoing(b)}>
                   <RotateCcw size={13} /> Deshacer
                 </Button>
               </li>
@@ -181,6 +175,34 @@ export function SettingsScreen() {
           </ul>
         )}
       </Section>
+
+      <Modal
+        open={undoing !== null}
+        onClose={() => setUndoing(null)}
+        title="Deshacer importación"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setUndoing(null)}>
+              Cancelar
+            </Button>
+            <Button
+              variant="danger"
+              onClick={async () => {
+                const n = await undoImport(undoing!.id)
+                setUndoing(null)
+                toast(`Deshecha: ${n} movimientos borrados`)
+              }}
+            >
+              Borrar {undoing?.count} movimientos
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-ink-muted">
+          Se borran los movimientos que trajo <b className="text-ink">{undoing?.fileName}</b>, con los cambios que les hayas hecho después. Para recuperarlos
+          tendrías que volver a importar el archivo.
+        </p>
+      </Modal>
 
       <Modal
         open={confirmReset}

@@ -101,7 +101,7 @@ function YAxis({ ticks, y, width, left, format }: { ticks: number[]; y: (v: numb
       {ticks.map((t) => (
         <g key={t}>
           <line x1={left} x2={width - PAD.right} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeWidth={1} shapeRendering="crispEdges" />
-          <text x={left - 6} y={y(t)} dy="0.32em" textAnchor="end" className="num fill-ink-faint text-[10px]">
+          <text x={left - 6} y={y(t)} dy="0.32em" textAnchor="end" className="num fill-ink-faint text-[11px]">
             {format(t)}
           </text>
         </g>
@@ -184,7 +184,7 @@ export function ColumnChart({
                 </g>
               ))}
             {xLabels.map((l) => (
-              <text key={l.i} x={l.x} y={height - 6} textAnchor={l.anchor} className="fill-ink-faint text-[10px]">
+              <text key={l.i} x={l.x} y={height - 6} textAnchor={l.anchor} className="fill-ink-faint text-[11px]">
                 {labels[l.i]}
               </text>
             ))}
@@ -280,7 +280,7 @@ export function LineChart({
               </g>
             )}
             {xLabels.map((l) => (
-              <text key={l.i} x={l.x} y={height - 6} textAnchor={l.anchor} className="fill-ink-faint text-[10px]">
+              <text key={l.i} x={l.x} y={height - 6} textAnchor={l.anchor} className="fill-ink-faint text-[11px]">
                 {labels[l.i]}
               </text>
             ))}

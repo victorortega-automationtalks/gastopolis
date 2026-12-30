@@ -119,7 +119,7 @@ export function AutoAssign({ onClose }: { onClose: () => void }) {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2">
                   <span className={clsx('font-medium', on ? 'text-ink' : 'text-ink-faint')}>{g.auto.name}</span>
-                  {!g.existingId && <span className="rounded-full bg-accent/15 px-1.5 text-[10px] font-medium text-accent-2 uppercase">nueva</span>}
+                  {!g.existingId && <span className="rounded-full bg-accent/15 px-1.5 text-[11px] font-medium text-accent-2 uppercase">nueva</span>}
                   {g.auto.kind === 'transfer' && <span className="text-[11px] text-ink-faint">traspaso: no cuenta como gasto ni ingreso</span>}
                 </div>
                 <div className="mt-0.5 truncate text-xs text-ink-faint">{g.samples.join(' · ')}</div>

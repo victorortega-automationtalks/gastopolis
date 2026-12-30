@@ -8,6 +8,15 @@
 
 - **Sencillez ante todo** (la app abrumaba): el menú tiene lo diario arriba (Inicio, Movimientos, Clasificar con su contador, Explorar), Planificar debajo y Configurar discreto al final (`NAV_GROUPS`). Ciudad, Cordillera, Balanza y Río son una sola entrada, «Explorar», con pestañas (`EXPLORE_ROUTES`). El Inicio es un resumen: «Este mes» (lo gastado frente a lo normal a esa altura, `usualPace`), «En qué se va», «Últimos meses» y «Para revisar» (solo avisos que piden algo; si no hay, no aparece). Nada más de entrada (`DEFAULT_HIDDEN`); el resto, en «Personalizar». Una tarjeta vacía no ocupa sitio. Las acciones poco frecuentes van detrás de un modo («Organizar» en Categorías) en vez de en cada fila. Antes de añadir una entrada al menú, una tarjeta al Inicio o un control por fila, piensa qué se quita o se esconde.
 
+- **Ergonomía (v0.18):**
+  - Con el dedo, nada que se pulse mide menos de 44 px: lo pone `index.css` para `pointer: coarse` en la capa base; no lo repitas en cada botón. Sobre las escenas, `.tap-compact`. Los campos van a 16 px o el iPhone amplía la página al enfocarlos.
+  - Todo texto cumple 4,5:1 en los dos temas (`ui/contrast.test.ts` lee los tokens de `index.css`). Botón principal con `cta-1`/`cta-2`, no con los acentos (el blanco no se lee sobre el cian). Nada de texto por debajo de 11 px.
+  - Móvil: barra inferior Inicio · Movimientos · «＋» · Explorar · Más (`BOTTOM_NAV`); el resto, en la hoja «Más», con el contador de sin clasificar. Sin menú lateral.
+  - Lista de Movimientos en el móvil: `MovementCards` (por días, `model/movementList.ts`), que se desplaza con `<main>`; en escritorio, la tabla. Las casillas solo salen con «Seleccionar».
+  - Filtros (tipo, cuenta, origen) detrás de `FiltersButton`; los puestos se ven siempre como chips. Pulsar un tipo enseña solo ese tipo. Si una búsqueda no encuentra nada en el periodo, se ofrece todo el historial (`foundElsewhere`) sin perder lo escrito.
+  - `Modal dirty`: si hay algo escrito, cerrar sin querer pregunta. Lo que borra en bloque se confirma o se puede deshacer.
+  - «Nuevo» no marca la primera carga de una cuenta (`freshIds`): si todo es nuevo, no dice nada. Las cifras de una categoría incluyen sus subcategorías (`categoryStats`).
+
 - **Lógica pura fuera de React** (`src/import`, `src/model`) y con tests. Los componentes solo componen.
 - **Signo de los importes:** gastos negativos, ingresos positivos, transferencias con su signo. Usa `signFor()`; no inventes otra convención.
 - **El tipo pertenece a la categoría.** Si cambias la categoría de un movimiento, usa `recategorize()`/`updateMovement()` del repositorio, que ajustan `kind` y signo.
@@ -22,7 +31,7 @@
 - **Clasificar (minijuego)** (`model/sortGame.ts` puro + `features/sort`): cartas = grupos de «Sin clasificar»/«Otros ingresos» por `groupKey` (mismo comercio), primero las que más arreglan. Opciones: lo que tienen los parecidos → catálogo → tus más usadas, siempre del sentido del dinero. Elegir recategoriza el grupo y crea la regla de la carta (deshacer restaura los movimientos y borra la regla). Animaciones en CSS sobre DOM (`.sort-*` en `index.css`), no sobre SVG.
 - **Elegir categoría:** siempre con `CategorySelect` (`features/categories`), que trae «＋ Nueva categoría…» para crearla ahí mismo; en el alta de movimientos, el chip «Nueva». No hagas otro `<select>` de categorías que obligue a ir a Categorías.
 - **Banco + Excel sin solaparse:** cada cuenta del banco tiene `syncFrom` («trae desde»); `fetchRange` nunca pide antes. Al conectar se propone `suggestSyncFrom` (día siguiente a lo último importado o apuntado, sin contar efectivo). Adelantar la fecha borra `syncedThrough` para volver a pedir.
-- **Origen** (`Filters.origin`: banco, a mano, importado, «nuevo del banco» = traído en los últimos `NEW_DAYS`): filtro en Movimientos, icono por fila y chip en la barra superior cuando está activo.
+- **Origen** (`Filters.origin`: banco, a mano, importado, «nuevo del banco» = traído en los últimos `NEW_DAYS`): filtro en «Filtros», icono por fila en la tabla y chip en la barra superior cuando está activo.
 - Frase del ahorro: `savingsPhrase()`; no la compongas a mano (con balance negativo dice «Gastas un X % más…»).
 - Toda escritura en IndexedDB pasa por `src/data/repo.ts`. Toda lectura en vivo, por `src/data/queries.ts` (tienen test que valida los índices de Dexie: un `orderBy` sobre un campo sin índice rompe la app entera).
 - `Field` envuelve su control en un `<label>`. Si contiene varios controles (chips, casillas, `Segmented`), usa `<Field group>`: un label solo nombra al primero y pulsar en el texto lo activaría.

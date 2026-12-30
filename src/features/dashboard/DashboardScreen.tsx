@@ -205,8 +205,15 @@ export function DashboardScreen() {
               <RotateCcw size={13} /> Restablecer
             </Button>
           )}
-          <Button size="sm" variant={editing ? 'primary' : 'ghost'} onClick={() => setEditing(!editing)} title="Elegir qué tarjetas ves">
-            <SlidersHorizontal size={13} /> {editing ? 'Listo' : 'Personalizar'}
+          <Button
+            size="sm"
+            variant={editing ? 'primary' : 'ghost'}
+            onClick={() => setEditing(!editing)}
+            className="pointer-coarse:min-w-11"
+            title="Elegir qué tarjetas ves"
+            aria-label={editing ? undefined : 'Personalizar'}
+          >
+            <SlidersHorizontal size={14} /> {editing ? 'Listo' : <span className="max-sm:hidden">Personalizar</span>}
           </Button>
         </div>
       </div>
@@ -621,7 +628,7 @@ function UpcomingCard({ d, money }: { d: Data; money: MoneyFn }) {
           {d.upcoming.slice(0, 7).map((r) => (
             <li key={r.conceptKey} className="flex items-center gap-3 text-sm">
               <span className="flex w-12 shrink-0 flex-col items-center rounded-lg bg-surface-2 py-1 leading-tight">
-                <span className="text-[10px] text-ink-faint uppercase">{fmtDate(r.nextDate, false).split(' ')[1]}</span>
+                <span className="text-[11px] text-ink-faint uppercase">{fmtDate(r.nextDate, false).split(' ')[1]}</span>
                 <span className="font-semibold">{+r.nextDate.slice(8, 10)}</span>
               </span>
               <span className="min-w-0 flex-1">

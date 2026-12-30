@@ -1,7 +1,7 @@
 import { shownDate } from '../../model/payday'
 import clsx from 'clsx'
 import { Trash2 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAccounts, useCategories, useMovements, useRules } from '../../data/hooks'
 import { addMovement, deleteMovements, restoreMovements, updateMovement } from '../../data/repo'
 import { parseAmount } from '../../import/values'
@@ -25,7 +25,12 @@ export function MovementForm() {
   const toast = useUI((s) => s.toast)
   const { movements } = useMovements()
   const current = editing ? movements.find((m) => m.id === editing) : undefined
-  const close = () => editMovement(null)
+  // Lo escrito y sin guardar: la ventana pregunta antes de perderlo.
+  const [dirty, setDirty] = useState(false)
+  const close = () => {
+    setDirty(false)
+    editMovement(null)
+  }
 
   const remove = async () => {
     if (!current) return
@@ -39,6 +44,7 @@ export function MovementForm() {
     <Modal
       open={editing !== null}
       onClose={close}
+      dirty={dirty}
       title={current ? 'Editar movimiento' : 'Nuevo movimiento'}
       footer={
         <>
@@ -62,12 +68,22 @@ export function MovementForm() {
       }
     >
       {/* key: cada apertura empieza con el estado del movimiento que se edita (o vacío). */}
-      <FormBody key={editing ?? 'closed'} current={current} movements={movements} onDone={close} />
+      <FormBody key={editing ?? 'closed'} current={current} movements={movements} onDone={close} onDirty={setDirty} />
     </Modal>
   )
 }
 
-function FormBody({ current, movements, onDone }: { current?: Movement; movements: Movement[]; onDone: () => void }) {
+function FormBody({
+  current,
+  movements,
+  onDone,
+  onDirty,
+}: {
+  current?: Movement
+  movements: Movement[]
+  onDone: () => void
+  onDirty: (dirty: boolean) => void
+}) {
   const categories = useCategories()
   const rules = useRules()
   const toast = useUI((s) => s.toast)
@@ -82,6 +98,9 @@ function FormBody({ current, movements, onDone }: { current?: Movement; movement
   const [accountId, setAccountId] = useState(current ? (current.accountId ?? '') : lastAccount())
   const accountOf = accounts.find((a) => a.id === accountId)
   const [error, setError] = useState<string | null>(null)
+  const [initial] = useState({ amount, concept, notes })
+  const dirty = amount !== initial.amount || concept !== initial.concept || notes !== initial.notes
+  useEffect(() => onDirty(dirty), [dirty, onDirty])
 
   const ofKind = useMemo(() => categories.filter((c) => c.kind === kind), [categories, kind])
 

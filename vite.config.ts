@@ -74,5 +74,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    // Para que contrast.test.ts lea los colores de verdad (por defecto Vitest vacía las hojas de estilo).
+    css: true,
   },
 })

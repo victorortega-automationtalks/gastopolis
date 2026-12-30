@@ -219,7 +219,7 @@ export function CityScreen() {
         )}
 
         {/* Barra superior sobre el lienzo */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start gap-2 p-3">
+        <div className="tap-compact pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start gap-2 p-3">
           {breadcrumb}
           <div className="pointer-events-auto ml-auto flex flex-wrap items-center justify-end gap-2">
             {modeToggle}

@@ -6,6 +6,7 @@ import { createCategory, deleteCategory, setCategoryKind, updateCategory } from 
 import { parseAmount } from '../../import/values'
 import { SWATCHES } from '../../lib/color'
 import { descendantIds } from '../../model/aggregate'
+import { categoryStats, type CatStats } from '../../model/categoryStats'
 import { KIND_LABEL, KIND_LABEL_PLURAL } from '../../model/defaults'
 import { fmtMoney } from '../../model/format'
 import { KINDS, type Category, type Kind } from '../../model/types'
@@ -15,12 +16,6 @@ import { CategoryIcon } from '../../ui/icons'
 import { CATEGORY_ICONS } from '../../ui/iconRegistry'
 import { RulesPanel } from './RulesPanel'
 import { categoryLabel, flattenTree } from './tree'
-
-interface CatStats {
-  count: number
-  total: number
-  months: number
-}
 
 function CategoriesList() {
   const categories = useCategories()
@@ -32,21 +27,7 @@ function CategoriesList() {
   // Agrupar, cambiar de tipo y borrar quedan a mano pero escondidos: lo normal es renombrar y poner presupuesto.
   const [editing, setEditing] = useState(false)
 
-  const stats = useMemo(() => {
-    const out = new Map<string, CatStats>()
-    const months = new Map<string, Set<string>>()
-    for (const m of movements) {
-      const s = out.get(m.categoryId) ?? { count: 0, total: 0, months: 0 }
-      s.count++
-      s.total += m.amount
-      out.set(m.categoryId, s)
-      const ms = months.get(m.categoryId) ?? new Set()
-      ms.add(m.date.slice(0, 7))
-      months.set(m.categoryId, ms)
-    }
-    for (const [id, s] of out) s.months = months.get(id)?.size ?? 0
-    return out
-  }, [movements])
+  const stats = useMemo(() => categoryStats(movements, categories), [movements, categories])
 
   const ofKind = useMemo(() => flattenTree(categories.filter((c) => c.kind === kind)), [categories, kind])
   const counts = useMemo(() => Object.fromEntries(KINDS.map((k) => [k, categories.filter((c) => c.kind === k).length])) as Record<Kind, number>, [categories])
@@ -117,7 +98,8 @@ function CategoriesList() {
             category={c}
             depth={depth}
             all={categories}
-            stats={stats.get(c.id)}
+            stats={stats.all.get(c.id)}
+            group={categories.some((x) => x.parentId === c.id)}
             editing={editing}
             onChange={(patch) => run(() => updateCategory(c.id, patch))}
             onKind={(k) => run(() => setCategoryKind(c.id, k))}
@@ -130,7 +112,7 @@ function CategoriesList() {
         <DeleteDialog
           category={deleting}
           all={categories}
-          count={stats.get(deleting.id)?.count ?? 0}
+          count={stats.own.get(deleting.id)?.count ?? 0}
           onClose={() => setDeleting(null)}
           onConfirm={(target) =>
             run(async () => {
@@ -150,6 +132,7 @@ function CategoryRow({
   depth,
   all,
   stats,
+  group,
   editing,
   onChange,
   onKind,
@@ -159,6 +142,8 @@ function CategoryRow({
   depth: number
   all: Category[]
   stats?: CatStats
+  /** Tiene subcategorías: sus cifras las incluyen. */
+  group: boolean
   editing: boolean
   onChange: (patch: Partial<Category>) => void
   onKind: (k: Kind) => void
@@ -237,7 +222,7 @@ function CategoryRow({
       />
 
       <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-        <span className="w-36 text-right text-xs whitespace-nowrap text-ink-muted">
+        <span className="w-36 text-right text-xs whitespace-nowrap text-ink-muted" title={group ? 'Incluye sus subcategorías' : undefined}>
           <span className="num">{stats?.count ?? 0}</span> mov. · <Money value={stats?.total ?? 0} compact />
         </span>
         <span className="hidden w-24 text-right text-xs whitespace-nowrap text-ink-faint lg:inline" title="Media por mes con movimientos">
