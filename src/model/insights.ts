@@ -139,13 +139,12 @@ export interface PaceCause {
 }
 
 /**
- * El porqué de `usualPace`: la categoría (de primer nivel) que más empuja en el mismo sentido que la diferencia total.
- * Null si no hay diferencia o si está repartida: señalar a una que pesa poco sería echarle la culpa sin razón.
+ * Lo gastado en cada categoría de primer nivel este mes hasta `today` y lo habitual: la media de los meses anteriores
+ * hasta el mismo día, con los mismos meses que `usualPace`. Null si no hay meses con que comparar.
  */
-export function paceCause(movements: Movement[], categories: Category[], today: ISODate, months = 3): PaceCause | null {
-  const { spent, usual, months: used } = usualPace(movements, today, months)
-  if (usual == null || spent === usual) return null
-  const total = spent - usual
+export function categoryPace(movements: Movement[], categories: Category[], today: ISODate, months = 3): Map<string, { spent: number; usual: number }> | null {
+  const { months: used } = usualPace(movements, today, months)
+  if (!used) return null
   const day = +today.slice(8, 10)
   const [y, m] = today.split('-').map(Number)
   const from = new Date(Date.UTC(y, m - 1 - months, 1)).toISOString().slice(0, 10)
@@ -159,16 +158,30 @@ export function paceCause(movements: Movement[], categories: Category[], today: 
     return id
   }
   const roots = new Map(categories.map((c) => [c.id, rootOf(c.id)]))
-  const diffs = new Map<string, number>()
+  const out = new Map<string, { spent: number; usual: number }>()
   for (const mv of movements) {
     if (mv.kind !== 'expense' || mv.date < from || mv.date > today || +mv.date.slice(8, 10) > day) continue
     const id = roots.get(mv.categoryId) ?? mv.categoryId
-    const share = mv.date.slice(0, 7) === today.slice(0, 7) ? 1 : -1 / used
-    diffs.set(id, (diffs.get(id) ?? 0) - mv.amount * share)
+    let p = out.get(id)
+    if (!p) out.set(id, (p = { spent: 0, usual: 0 }))
+    if (mv.date.slice(0, 7) === today.slice(0, 7)) p.spent -= mv.amount
+    else p.usual -= mv.amount / used
   }
-  const [top] = [...diffs].sort((a, b) => (b[1] - a[1]) * Math.sign(total))
+  return out
+}
+
+/**
+ * El porqué de `usualPace`: la categoría (de primer nivel) que más empuja en el mismo sentido que la diferencia total.
+ * Null si no hay diferencia o si está repartida: señalar a una que pesa poco sería echarle la culpa sin razón.
+ */
+export function paceCause(movements: Movement[], categories: Category[], today: ISODate, months = 3): PaceCause | null {
+  const { spent, usual } = usualPace(movements, today, months)
+  const pace = categoryPace(movements, categories, today, months)
+  if (usual == null || !pace || spent === usual) return null
+  const total = spent - usual
+  const [top] = [...pace].map(([id, p]) => [id, p.spent - p.usual] as const).sort((a, b) => (b[1] - a[1]) * Math.sign(total))
   if (!top || top[1] / total < 0.4) return null
-  return { categoryId: top[0], name: byId.get(top[0])?.name ?? 'Sin categoría', diff: round2(top[1]) }
+  return { categoryId: top[0], name: categories.find((c) => c.id === top[0])?.name ?? 'Sin categoría', diff: round2(top[1]) }
 }
 
 /** El concepto en el que más se ha ido de unas categorías, entre dos fechas. */
