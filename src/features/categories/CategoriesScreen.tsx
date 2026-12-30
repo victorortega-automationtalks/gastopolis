@@ -1,19 +1,23 @@
 import clsx from 'clsx'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Target, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useCategories, useMovements, useRules, useSettings } from '../../data/hooks'
 import { createCategory, deleteCategory, setCategoryKind, updateCategory } from '../../data/repo'
 import { parseAmount } from '../../import/values'
 import { SWATCHES } from '../../lib/color'
 import { descendantIds } from '../../model/aggregate'
+import { suggestBudgets } from '../../model/budgets'
 import { categoryStats, type CatStats } from '../../model/categoryStats'
 import { KIND_LABEL, KIND_LABEL_PLURAL } from '../../model/defaults'
 import { fmtMoney } from '../../model/format'
+import { dataAsOf } from '../../model/insights'
+import { today } from '../../model/period'
 import { KINDS, type Category, type Kind } from '../../model/types'
 import { useUI } from '../../store/ui'
 import { Button, Card, Field, Modal, Money, Segmented } from '../../ui/components/primitives'
 import { CategoryIcon } from '../../ui/icons'
 import { CATEGORY_ICONS } from '../../ui/iconRegistry'
+import { BudgetSuggestionsDialog } from './BudgetSuggestions'
 import { RulesPanel } from './RulesPanel'
 import { categoryLabel, flattenTree } from './tree'
 
@@ -26,8 +30,11 @@ function CategoriesList() {
   const [deleting, setDeleting] = useState<Category | null>(null)
   // Agrupar, cambiar de tipo y borrar quedan a mano pero escondidos: lo normal es renombrar y poner presupuesto.
   const [editing, setEditing] = useState(false)
+  const [suggesting, setSuggesting] = useState(false)
 
   const stats = useMemo(() => categoryStats(movements, categories), [movements, categories])
+
+  const suggestions = useMemo(() => suggestBudgets(movements, categories, dataAsOf(movements, today()).asOf), [movements, categories])
 
   const ofKind = useMemo(() => flattenTree(categories.filter((c) => c.kind === kind)), [categories, kind])
   const counts = useMemo(() => Object.fromEntries(KINDS.map((k) => [k, categories.filter((c) => c.kind === k).length])) as Record<Kind, number>, [categories])
@@ -64,6 +71,11 @@ function CategoriesList() {
         <Button size="sm" variant={editing ? 'primary' : 'ghost'} onClick={() => setEditing(!editing)} title="Agrupar, cambiar de tipo o borrar categorías">
           <Pencil size={14} /> {editing ? 'Listo' : 'Organizar'}
         </Button>
+        {kind === 'expense' && suggestions.length > 0 && !editing && (
+          <Button size="sm" onClick={() => setSuggesting(true)} title="Presupuestos según lo que gastas en un mes normal">
+            <Target size={14} /> Sugerir presupuestos
+          </Button>
+        )}
         <form
           className="ml-auto flex w-full gap-2 sm:w-auto"
           onSubmit={(e) => {
@@ -108,6 +120,7 @@ function CategoriesList() {
         ))}
       </Card>
 
+      {suggesting && <BudgetSuggestionsDialog suggestions={suggestions} onClose={() => setSuggesting(false)} />}
       {deleting && (
         <DeleteDialog
           category={deleting}

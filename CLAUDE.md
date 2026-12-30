@@ -17,6 +17,12 @@
   - `Modal dirty`: si hay algo escrito, cerrar sin querer pregunta. Lo que borra en bloque se confirma o se puede deshacer.
   - «Nuevo» no marca la primera carga de una cuenta (`freshIds`): si todo es nuevo, no dice nada. Las cifras de una categoría incluyen sus subcategorías (`categoryStats`).
 
+- **Ayudar a decidir (v0.19):**
+  - «Puedes gastar X € al día» (`model/allowance.ts`): lo que ha entrado y lo que sueles cobrar todavía, menos lo gastado, los cargos fijos que faltan y lo que apartas a ahorro. Prudente: ante la duda, resta. Con 3 días o menos se enseña el total, no una cifra diaria. Solo en el mes en curso y si se sabe de algún ingreso; la cuenta completa se despliega en «La cuenta».
+  - Un aviso dice siempre su porqué: `paceCause` (la categoría principal que pesa al menos un 40 % de la diferencia; si está repartida, no se señala a ninguna) y `mainConcept` en los presupuestos.
+  - `suggestBudgets` (`model/budgets.ts`): mediana de los últimos meses completos, solo categorías principales sin presupuesto (ni suyo ni de una subcategoría) y donde se decide algo (fuera lo fijo).
+  - Fugas: `chargeKind` separa suscripciones (se cancelan), recibos (luz, fibra, seguros: tipo `bill`, «Compara tarifa») e ineludibles (agua, alquiler, comunidad: no se avisa). Un recibo no suma en «Podrías recortar» (`cuttable`) ni sale en «Para revisar». Conserva el id `sub:` para no perder decisiones guardadas.
+
 - **Lógica pura fuera de React** (`src/import`, `src/model`) y con tests. Los componentes solo componen.
 - **Signo de los importes:** gastos negativos, ingresos positivos, transferencias con su signo. Usa `signFor()`; no inventes otra convención.
 - **El tipo pertenece a la categoría.** Si cambias la categoría de un movimiento, usa `recategorize()`/`updateMovement()` del repositorio, que ajustan `kind` y signo.

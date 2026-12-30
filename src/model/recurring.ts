@@ -51,7 +51,8 @@ const median = (xs: number[]) => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
 }
 
-function addCadence(date: ISODate, cadence: Cadence): ISODate {
+/** La fecha del siguiente cargo con esa cadencia. */
+export function nextOccurrence(date: ISODate, cadence: Cadence): ISODate {
   if (cadence === 'weekly') return fromMs(toMs(date) + 7 * DAY)
   const months = cadence === 'monthly' ? 1 : cadence === 'quarterly' ? 3 : 12
   const [y, m, d] = date.split('-').map(Number)
@@ -103,7 +104,7 @@ export function detectRecurring(movements: Movement[], today: ISODate): Recurrin
     const steady = amounts.slice(1).filter((a, i) => Math.abs(a - amounts[i]) / amounts[i] < 0.01).length / (amounts.length - 1)
 
     const last = ms[ms.length - 1]
-    const nextDate = addCadence(last.date, c.cadence)
+    const nextDate = nextOccurrence(last.date, c.cadence)
     const amount = Math.abs(last.amount)
     out.push({
       conceptKey: key,

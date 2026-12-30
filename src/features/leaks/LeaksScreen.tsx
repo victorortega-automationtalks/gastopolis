@@ -15,6 +15,7 @@ import { useLeaks } from './useLeaks'
 
 const STATUS_LABEL: Record<LeakStatus, string> = { kept: 'La uso / es correcto', cancel: 'Para cancelar', ignored: 'Ignorada' }
 const SEVERITY_DOT: Record<Leak['severity'], string> = { high: 'bg-expense', medium: 'bg-warn', low: 'bg-ink-faint' }
+const statusLabel = (s: LeakStatus, l: Leak) => (s === 'kept' && l.bill ? 'Revisada' : STATUS_LABEL[s])
 /** Tipos que se resuelven decidiendo si se cancela algo. */
 const CANCELLABLE: LeakType[] = ['subscription', 'overlap', 'price']
 
@@ -40,6 +41,7 @@ export function LeaksScreen() {
   const list = (tab === 'open' ? data.open : data.decided.map((d) => d.leak)).filter((l) => type === 'all' || l.type === type)
   const counts = new Map<LeakType, number>()
   for (const l of tab === 'open' ? data.open : data.decided.map((d) => d.leak)) counts.set(l.type, (counts.get(l.type) ?? 0) + 1)
+  const bills = data.open.length - data.cuttable.length
   const statusOf = new Map(data.decided.map((d) => [d.leak.id, d.status]))
 
   return (
@@ -48,13 +50,19 @@ export function LeaksScreen() {
         <Card className="relative overflow-hidden p-5 sm:col-span-2">
           <div className="absolute -top-16 -right-10 h-48 w-48 rounded-full bg-expense/15 blur-3xl" />
           <div className="relative">
-            <div className="text-sm text-ink-muted">Fugas por revisar</div>
+            <div className="text-sm text-ink-muted">Podrías recortar hasta</div>
             <div className="mt-1 text-5xl font-semibold tracking-tight">
               {money(data.openYearly)}
               <span className="ml-1 text-lg font-normal text-ink-muted">al año</span>
             </div>
             <div className="mt-2 text-sm text-ink-muted">
-              {data.open.length} {data.open.length === 1 ? 'aviso' : 'avisos'}
+              {data.cuttable.length} {data.cuttable.length === 1 ? 'aviso' : 'avisos'}
+              {bills > 0 && (
+                <>
+                  {' '}
+                  · {bills} {bills === 1 ? 'recibo' : 'recibos'} para comparar tarifa
+                </>
+              )}
               {data.openOnce > 0 && <> · además {money(data.openOnce)} en cargos duplicados</>}
             </div>
           </div>
@@ -143,7 +151,7 @@ function LeakCard({ leak: l, status, money }: { leak: Leak; status?: LeakStatus;
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="text-[11px] font-medium tracking-wider text-ink-faint uppercase">{LEAK_LABEL[l.type]}</span>
-            {status && <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-ink-muted">{STATUS_LABEL[status]}</span>}
+            {status && <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-ink-muted">{statusLabel(status, l)}</span>}
           </div>
           <h3 className="font-semibold">{l.title}</h3>
           <p className="mt-0.5 text-sm text-ink-muted">{l.detail}</p>
@@ -161,7 +169,12 @@ function LeakCard({ leak: l, status, money }: { leak: Leak; status?: LeakStatus;
           </Button>
         ) : (
           <>
-            {CANCELLABLE.includes(l.type) && (
+            {l.bill && (
+              <Button size="sm" onClick={() => decide('kept', 'Anotado: ya la has mirado')}>
+                <Check size={13} /> {l.type === 'bill' ? 'Ya la he comparado' : 'Entendido'}
+              </Button>
+            )}
+            {!l.bill && CANCELLABLE.includes(l.type) && (
               <>
                 <Button size="sm" onClick={() => decide('kept', 'Anotado: lo usas')}>
                   <Check size={13} /> La uso

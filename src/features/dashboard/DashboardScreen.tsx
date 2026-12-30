@@ -4,6 +4,7 @@ import {
   ArrowUp,
   CalendarClock,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Gamepad2,
@@ -20,13 +21,14 @@ import {
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import { useCategories, useCategoryMap, useGoals, useMovements, useSettings, useUnclassifiedCount } from '../../data/hooks'
 import { withAlpha } from '../../lib/color'
-import { totals } from '../../model/aggregate'
+import { descendantIds, totals } from '../../model/aggregate'
 import { fmtDate, fmtMoney, fmtMonth, fmtPercent } from '../../model/format'
 import { buildHierarchy } from '../../model/hierarchy'
 import { GOAL_STATUS_LABEL, goalProgress } from '../../model/goals'
-import { budgetStatus, dataAsOf, monthEndOf, monthProjection, noSpendStreak, usualPace } from '../../model/insights'
+import { dailyAllowance, type Allowance } from '../../model/allowance'
+import { budgetStatus, dataAsOf, mainConcept, monthEndOf, monthProjection, noSpendStreak, paceCause, usualPace } from '../../model/insights'
 import { LEAK_ICON } from '../../model/leaks'
-import { monthKey, today } from '../../model/period'
+import { DEFAULT_FILTERS, monthKey, today } from '../../model/period'
 import { CADENCE_LABEL, detectRecurring, upcomingCharges } from '../../model/recurring'
 import { addMonths, monthlyByCategory, monthlyTotals, monthRange, monthsOf } from '../../model/series'
 import type { Movement } from '../../model/types'
@@ -86,6 +88,9 @@ function useDashboardData(movements: Movement[], month: string, asOf: string) {
       flow6,
       ref,
       pace: usualPace(movements, ref),
+      cause: paceCause(movements, categories, ref),
+      // Solo del mes en curso de verdad: con datos atrasados, un «al día» no diría nada útil.
+      allowance: month === monthKey(today()) ? dailyAllowance(movements, recurring, ref) : null,
       ytd,
       top,
       projection: monthProjection(movements, ref),
@@ -270,6 +275,13 @@ function HeroCard({ d, month, money }: { d: Data; month: string; money: MoneyFn 
   const diff = usual == null ? null : spent - usual
   const day = +d.ref.slice(8, 10)
   const days = +monthEndOf(month).slice(8, 10)
+  const setFilters = useUI((s) => s.setFilters)
+  const navigate = useUI((s) => s.navigate)
+  const openCause = (id: string) => {
+    const period = month === monthKey(today()) ? DEFAULT_FILTERS.period : { preset: 'custom' as const, from: `${month}-01`, to: monthEndOf(month) }
+    setFilters({ categoryIds: [id], search: '', period })
+    navigate('movimientos')
+  }
   const calm = diff != null && Math.abs(diff) < Math.max(5, (usual ?? 0) * 0.03)
   return (
     <Card className="flex h-full flex-col p-6">
@@ -304,23 +316,103 @@ function HeroCard({ d, month, money }: { d: Data; month: string; money: MoneyFn 
           )}
         </div>
       )}
+      {/* El porqué: sin él, el aviso solo agobia. Solo cuando empuja en el mismo sentido y pesa de verdad. */}
+      {!calm && d.cause && (
+        <button
+          onClick={() => openCause(d.cause!.categoryId)}
+          className="mt-2 inline-flex w-fit items-center gap-1 text-left text-sm text-ink-muted hover:text-ink"
+        >
+          <span>
+            Sobre todo por <b className="font-semibold text-ink">{d.cause.name}</b> ({money(d.cause.diff, { signed: true })})
+          </span>
+          <ChevronRight size={14} className="shrink-0 text-ink-faint" />
+        </button>
+      )}
       <div className="min-h-5 flex-1" />
-      <div className="grid grid-cols-2 gap-3 border-t border-line pt-4 text-sm">
-        <div>
-          <div className="text-xs text-ink-muted">Ha entrado</div>
-          <div className="font-semibold">{money(d.t.income)}</div>
+      {d.allowance ? (
+        <AllowanceBlock a={d.allowance} month={month} projected={d.projection.projected} money={money} />
+      ) : (
+        <div className="grid grid-cols-2 gap-3 border-t border-line pt-4 text-sm">
+          <div>
+            <div className="text-xs text-ink-muted">Ha entrado</div>
+            <div className="font-semibold">{money(d.t.income)}</div>
+          </div>
+          <div>
+            <div className="text-xs text-ink-muted">{d.t.net >= 0 ? (d.inProgress ? 'Te queda' : 'Ahorraste') : 'Te falta'}</div>
+            <div className={clsx('font-semibold', d.t.net >= 0 ? 'text-income' : 'text-expense')}>{money(Math.abs(d.t.net))}</div>
+          </div>
         </div>
-        <div>
-          <div className="text-xs text-ink-muted">{d.t.net >= 0 ? (d.inProgress ? 'Te queda' : 'Ahorraste') : 'Te falta'}</div>
-          <div className={clsx('font-semibold', d.t.net >= 0 ? 'text-income' : 'text-expense')}>{money(Math.abs(d.t.net))}</div>
-        </div>
-      </div>
-      {d.inProgress && d.projection.daysLeft > 0 && (
+      )}
+      {!d.allowance && d.inProgress && d.projection.daysLeft > 0 && (
         <div className="mt-3 text-xs text-ink-muted">
           A este ritmo cerrarás el mes en unos <b className="font-semibold text-ink">{money(d.projection.projected, { compact: true })}</b> de gasto.
         </div>
       )}
     </Card>
+  )
+}
+
+/** Cuánto puedes gastar al día, y la cuenta que lo explica al pulsar. */
+function AllowanceBlock({ a, month, projected, money }: { a: Allowance; month: string; projected: number; money: MoneyFn }) {
+  const [open, setOpen] = useState(false)
+  const end = `el ${fmtDate(monthEndOf(month), false)}`
+  // Con dos o tres días por delante, repartir lo que sobra daría una cifra diaria absurda.
+  const daily = a.free > 0 && a.days > 3 && a.perDay > 0
+  const rows: [string, number, string?][] = [
+    ['Ha entrado', a.income],
+    ...(a.expected > 0 ? ([['Sueles cobrar todavía', a.expected]] as [string, number][]) : []),
+    ['Ya has gastado', -a.spent],
+    ...(a.pendingTotal > 0
+      ? ([
+          [
+            `Cargos fijos que faltan (${a.pending.length})`,
+            -a.pendingTotal,
+            a.pending
+              .slice(0, 4)
+              .map((p) => p.label)
+              .join(', ') + (a.pending.length > 4 ? '…' : ''),
+          ],
+        ] as [string, number, string][])
+      : []),
+    ...(a.setAside > 0 ? ([['Lo que apartas a ahorro', -a.setAside]] as [string, number][]) : []),
+  ]
+  return (
+    <div className="border-t border-line pt-4">
+      <button onClick={() => setOpen(!open)} aria-expanded={open} className="group flex w-full items-end justify-between gap-3 text-left">
+        <span className="min-w-0">
+          <span className="block text-sm text-ink-muted">{a.free <= 0 ? 'Hasta fin de mes' : daily ? 'Puedes gastar' : 'Te quedan libres'}</span>
+          <span className="block text-2xl font-semibold">
+            {a.free <= 0 ? 'Ya no te queda margen' : daily ? `${money(a.perDay).replace(/[.,]00(?=\D*$)/, '')} al día` : money(a.free)}
+          </span>
+          <span className="block text-xs text-ink-muted">
+            {a.free <= 0 ? `Con lo que falta por pagar y lo que apartas, faltarían ${money(-a.free)}` : `hasta ${end}, con lo fijo y el ahorro ya descontados`}
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1 text-xs text-ink-muted group-hover:text-ink">
+          La cuenta <ChevronDown size={14} className={clsx('transition-transform', open && 'rotate-180')} />
+        </span>
+      </button>
+      {open && (
+        <dl className="mt-3 space-y-1.5 text-sm">
+          {rows.map(([label, value, detail]) => (
+            <div key={label} className="flex items-baseline justify-between gap-3">
+              <dt className="min-w-0 text-ink-muted">
+                {label}
+                {detail && <span className="block text-xs text-ink-faint">{detail}</span>}
+              </dt>
+              <dd className="shrink-0">{money(value, { signed: true })}</dd>
+            </div>
+          ))}
+          <div className="flex items-baseline justify-between gap-3 border-t border-line pt-1.5 font-semibold">
+            <dt>{a.free >= 0 ? `Libre para ${a.days} ${a.days === 1 ? 'día' : 'días'}` : 'Falta'}</dt>
+            <dd>{money(Math.abs(a.free))}</dd>
+          </div>
+          {a.days > 1 && (
+            <p className="pt-1 text-xs text-ink-muted">A tu ritmo de siempre cerrarías el mes en unos {money(projected, { compact: true })} de gasto.</p>
+          )}
+        </dl>
+      )}
+    </div>
   )
 }
 
@@ -335,6 +427,7 @@ interface ReviewItem {
 
 /** Avisos que piden hacer algo, uno por línea. Si no hay ninguno, la tarjeta no aparece. */
 function useReviewItems(d: Data): ReviewItem[] {
+  const categories = useCategories()
   const unclassified = useUnclassifiedCount()
   const leaks = useLeaks()
   const navigate = useUI((s) => s.navigate)
@@ -351,11 +444,19 @@ function useReviewItems(d: Data): ReviewItem[] {
       onClick: () => navigate('clasificar'),
     })
   const over = d.budgets.filter((b) => b.ratio >= 1)
+  const why = over[0] && mainConcept(d.cur, descendantIds([over[0].category.id], categories), `${d.ref.slice(0, 7)}-01`, d.ref)
   if (over.length)
     items.push({
       id: 'budgets',
       icon: TriangleAlert,
       text: over.length === 1 ? `Te has pasado del presupuesto de ${over[0].category.name}` : `Te has pasado en ${over.length} presupuestos`,
+      detail:
+        over.length === 1
+          ? `${money(over[0].spent)} de ${money(over[0].budget)}${why ? `, sobre todo ${why}` : ''}`
+          : over
+              .slice(0, 3)
+              .map((b) => `${b.category.name} (+${money(b.spent - b.budget)})`)
+              .join(', '),
       tone: 'warn',
       onClick: () => navigate('categorias'),
     })
@@ -382,11 +483,11 @@ function useReviewItems(d: Data): ReviewItem[] {
       tone: 'warn',
     })
   }
-  if (leaks.open.length)
+  if (leaks.cuttable.length)
     items.push({
       id: 'leaks',
       icon: Wallet,
-      text: `${leaks.open.length} ${leaks.open.length === 1 ? 'gasto' : 'gastos'} que podrías recortar`,
+      text: `${leaks.cuttable.length} ${leaks.cuttable.length === 1 ? 'gasto' : 'gastos'} que podrías recortar`,
       detail: leaks.openYearly > 0 ? `hasta ${money(leaks.openYearly)} al año` : undefined,
       tone: 'info',
       onClick: () => navigate('fugas'),
@@ -417,8 +518,8 @@ function ReviewCard({ items }: { items: ReviewItem[] }) {
                   <Icon size={15} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm">{it.text}</span>
-                  {it.detail && <span className="block truncate text-xs text-ink-muted">{it.detail}</span>}
+                  <span className="line-clamp-2 text-sm">{it.text}</span>
+                  {it.detail && <span className="line-clamp-2 text-xs text-ink-muted">{it.detail}</span>}
                 </span>
                 {it.onClick && <ChevronRight size={15} className="shrink-0 text-ink-faint" />}
               </>
