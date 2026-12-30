@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { useCategoryMap, useMovements, useSettings } from '../../data/hooks'
 import { calendarMonth, heat, monthOf, shiftDay, shiftMonth, type DayCell } from '../../model/calendar'
 import { fmtMonth, fmtMoney } from '../../model/format'
-import { shownDate } from '../../model/payday'
+import { joinSplit, shownDate } from '../../model/payday'
 import { today } from '../../model/period'
 import { longDate } from '../../model/sortGame'
 import type { Movement } from '../../model/types'
@@ -19,7 +19,8 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
  * día, los días sin gastar con su hoja y la semana sumada al lado. Al pulsar un día se entra en él.
  */
 export function CalendarScreen() {
-  const { movements } = useMovements()
+  const { movements: booked } = useMovements()
+  const movements = useMemo(() => joinSplit(booked), [booked])
   const settings = useSettings()
   const modalOpen = useUI((s) => s.editing !== null || s.importOpen)
   const now = today()

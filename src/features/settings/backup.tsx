@@ -1,6 +1,6 @@
 import { Lock, ShieldAlert, Upload, X } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { useMovements, useSettings } from '../../data/hooks'
+import { useRawMovements, useSettings } from '../../data/hooks'
 import { exportBackup, restoreBackup, saveSettings, validateBackup } from '../../data/repo'
 import { isSealed, sealText, unsealText, type SealedFile } from '../../lib/crypto'
 import { backupDue } from '../../model/backup'
@@ -183,7 +183,7 @@ function readSnooze(): number {
 /** Aviso en el Inicio cuando hace mucho de la última copia: los datos solo viven en este dispositivo. */
 export function BackupReminder() {
   const settings = useSettings()
-  const { movements } = useMovements()
+  const { movements } = useRawMovements()
   const [now] = useState(Date.now)
   const [snoozedUntil, setSnoozedUntil] = useState(readSnooze)
   const [open, setOpen] = useState(false)

@@ -368,6 +368,10 @@ describe('cuentas y banco', () => {
     const back = (await db.movements.get(id))!
     expect(back.date).toBe('2026-09-28')
     expect('realDate' in back).toBe(false)
+    // Y si es la parte de un cobro con paga extra, vuelve entero.
+    await db.movements.delete(id)
+    await restoreMovements([{ ...m, amount: 1200, split: { whole: m, salary: 1200, month: '2026-10' } }])
+    expect(await db.movements.get(id)).toEqual(m)
   })
 
   it('quitar una cuenta conserva sus movimientos (sin cuenta) o los borra, según se pida', async () => {

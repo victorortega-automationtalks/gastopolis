@@ -88,7 +88,8 @@ export const useUI = create<UIState>((set, get) => ({
   // Con todo el periodo: volver al mes en curso dejaría la pantalla igual de vacía si este mes no hay nada.
   resetFilters: () => set({ filters: { ...DEFAULT_FILTERS, period: { preset: 'all' } } }),
   openImport: (importOpen) => set({ importOpen }),
-  editMovement: (editing, opts) => set({ editing, draftDate: opts?.date ?? null }),
+  // La paga extra separada de su nómina («id#extra») se edita en el movimiento entero.
+  editMovement: (id, opts) => set({ editing: id && id.split('#')[0], draftDate: opts?.date ?? null }),
   toast: (text, tone = 'ok', action) => {
     const id = ++toastSeq
     set({ toasts: [...get().toasts, { id, text, tone, action }] })

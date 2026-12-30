@@ -24,6 +24,7 @@ import { reportsToPdf } from './reports/pdf'
 import { reportsToXlsx } from './reports/sheet'
 import { DEFAULT_SETTINGS } from './defaults'
 import { planAutoAssign } from './autocat'
+import { bookMovements } from './payday'
 import { suggestRules } from './ruleSuggest'
 
 /**
@@ -69,6 +70,7 @@ describe('rendimiento con 12.000 movimientos', () => {
       dailyAllowance(movements, detectRecurring(movements, asOf), asOf),
       paceCause(movements, categories, asOf),
     ])
+    time('nómina inteligente', () => bookMovements(movements))
     time('cierre del mes', () => monthClose(movements, categories, [], '2026-09'))
     time('presupuestos sugeridos', () => suggestBudgets(movements, categories, asOf))
     time('sugerencias de reglas', () => suggestRules(movements, [], categories, []))

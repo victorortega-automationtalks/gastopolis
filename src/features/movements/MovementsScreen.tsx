@@ -1,4 +1,4 @@
-import { shownDate } from '../../model/payday'
+import { joinSplit, shownDate } from '../../model/payday'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import clsx from 'clsx'
 import { ArrowDown, ArrowUp, Check, FileSpreadsheet, Gamepad2, Landmark, ListChecks, PenLine, Search, Sparkles, Trash2, X } from 'lucide-react'
@@ -7,7 +7,7 @@ import { useCategoryMap, useCategories, useFilteredMovements, useSettings, useUn
 import { deleteMovements, recategorize, restoreMovements } from '../../data/repo'
 import { withAlpha } from '../../lib/color'
 import { totals } from '../../model/aggregate'
-import { fmtDate, fmtMonth, savingsPhrase } from '../../model/format'
+import { fmtDate, fmtMoney, fmtMonth, savingsPhrase } from '../../model/format'
 import { dayLabel, foundElsewhere, freshIds, groupByDay, searchEverywhere, type ListItem } from '../../model/movementList'
 import { today } from '../../model/period'
 import type { Movement } from '../../model/types'
@@ -40,8 +40,10 @@ export function MovementsScreen() {
     setSelecting(false)
   }
   const [now] = useState(() => Date.now())
-  const fresh = useMemo(() => freshIds(all, now), [all, now])
-  const elsewhere = useMemo(() => foundElsewhere(all, filters, categories, filtered.length, today()), [all, filters, categories, filtered.length])
+  const fresh = useMemo(() => freshIds(joinSplit(all), now), [all, now])
+  // La lista enseña cada cobro entero, aunque la nómina y la paga extra cuenten en meses distintos; las sumas usan las partes.
+  const listed = useMemo(() => joinSplit(filtered), [filtered])
+  const elsewhere = useMemo(() => foundElsewhere(all, filters, categories, listed.length, today()), [all, filters, categories, listed.length])
 
   const rows = useMemo(() => {
     const name = (m: Movement) => catMap.get(m.categoryId)?.name ?? ''
@@ -51,11 +53,11 @@ export function MovementsScreen() {
       category: (a, b) => name(a).localeCompare(name(b), 'es'),
       amount: (a, b) => a.amount - b.amount,
     }
-    return [...filtered].sort((a, b) => cmp[sort.key](a, b) * sort.dir)
-  }, [filtered, sort, catMap])
+    return [...listed].sort((a, b) => cmp[sort.key](a, b) * sort.dir)
+  }, [listed, sort, catMap])
 
   const t = useMemo(() => totals(filtered), [filtered])
-  const selectedRows = useMemo(() => filtered.filter((m) => selected.has(m.id)), [filtered, selected])
+  const selectedRows = useMemo(() => listed.filter((m) => selected.has(m.id)), [listed, selected])
   const selTotal = selectedRows.reduce((a, m) => a + m.amount, 0)
 
   const toggleSort = (key: SortKey) =>
@@ -108,7 +110,7 @@ export function MovementsScreen() {
       ) : (
         <Card className="grid grid-cols-5 gap-4 p-5">
           <Stat label="Movimientos">
-            <span className="num">{t.count.toLocaleString('es-ES')}</span>
+            <span className="num">{listed.length.toLocaleString('es-ES')}</span>
           </Stat>
           <Stat label="Ingresos">
             <Money value={t.income} kind="income" />
@@ -277,6 +279,7 @@ function MovementCards({
   onOpen: (id: string) => void
 }) {
   const catMap = useCategoryMap()
+  const booked = useBookedNote()
   const list = useRef<HTMLDivElement>(null)
   const byDay = sort.key === 'date'
   const items = useMemo<ListItem[]>(() => (byDay ? groupByDay(rows) : rows.map((movement) => ({ type: 'movement', movement }))), [rows, byDay])
@@ -372,7 +375,7 @@ function MovementCards({
                   <span className="truncate">
                     {!byDay && `${fmtDate(shownDate(m))} · `}
                     {cat?.name ?? 'Sin categoría'}
-                    {m.realDate && ` · cuenta en ${bookedMonth(m)}`}
+                    {booked(m) && ` · ${booked(m)}`}
                   </span>
                 </span>
               </span>
@@ -385,7 +388,15 @@ function MovementCards({
   )
 }
 
-const bookedMonth = (m: Movement) => fmtMonth(m.date.slice(0, 7), true).split(' ')[0]
+/** «cuenta en ene», o «1.850,00 € en ene» si el cobro traía además la paga extra, que se queda en su mes. */
+function useBookedNote(): (m: Movement) => string | null {
+  const { currency, locale } = useSettings()
+  const name = (month: string) => fmtMonth(month, true).split(' ')[0]
+  return (m) => {
+    if (m.split) return `${fmtMoney(m.split.salary, { currency, locale })} en ${name(m.split.month).slice(0, 3)}`
+    return m.realDate ? `cuenta en ${name(m.date.slice(0, 7))}` : null
+  }
+}
 
 function MovementTable({
   rows,
@@ -405,6 +416,7 @@ function MovementTable({
   onOpen: (id: string) => void
 }) {
   const catMap = useCategoryMap()
+  const booked = useBookedNote()
   const parent = useRef<HTMLDivElement>(null)
   const v = useVirtualizer({ count: rows.length, getScrollElement: () => parent.current, estimateSize: () => 52, overscan: 12 })
 
@@ -459,9 +471,16 @@ function MovementTable({
                 />
                 <span className="num text-xs text-ink-muted">
                   {fmtDate(shownDate(m))}
-                  {m.realDate && (
-                    <span className="block font-sans text-[11px] text-accent-2" title="Nómina inteligente: este cobro paga el mes siguiente">
-                      cuenta en {bookedMonth(m)}
+                  {booked(m) && (
+                    <span
+                      className="block font-sans text-[11px] text-accent-2"
+                      title={
+                        m.split
+                          ? 'Nómina inteligente: la nómina paga el mes siguiente y la paga extra se queda en el mes en que la cobras'
+                          : 'Nómina inteligente: este cobro paga el mes siguiente'
+                      }
+                    >
+                      {booked(m)}
                     </span>
                   )}
                 </span>

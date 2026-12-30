@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import { ArrowDown, ArrowUp, Plus, Trash2, Wand2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useCategories, useCategoryMap, useMovements, useRules } from '../../data/hooks'
+import { useCategories, useCategoryMap, useRawMovements, useRules } from '../../data/hooks'
 import { applyRulesToExisting, createRule, deleteRule, moveRule, updateRule } from '../../data/repo'
 import { countMatches, isValidRegex, MATCH_LABEL, previewRules } from '../../model/rules'
 import type { Rule } from '../../model/types'
@@ -16,7 +16,7 @@ export function RulesPanel() {
   const rules = useRules()
   const categories = useCategories()
   const catMap = useCategoryMap()
-  const { movements } = useMovements()
+  const { movements } = useRawMovements()
   const toast = useUI((s) => s.toast)
   const [matchType, setMatchType] = useState<Rule['matchType']>('contains')
   const [pattern, setPattern] = useState('')

@@ -1,8 +1,7 @@
-import { shownDate } from '../../model/payday'
 import clsx from 'clsx'
 import { Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useAccounts, useCategories, useMovements, useRules } from '../../data/hooks'
+import { useAccounts, useCategories, useRawMovements, useRules } from '../../data/hooks'
 import { addMovement, deleteMovements, restoreMovements, updateMovement } from '../../data/repo'
 import { parseAmount } from '../../import/values'
 import { normalizeKey } from '../../lib/text'
@@ -23,7 +22,7 @@ export function MovementForm() {
   const editing = useUI((s) => s.editing)
   const editMovement = useUI((s) => s.editMovement)
   const toast = useUI((s) => s.toast)
-  const { movements } = useMovements()
+  const { movements } = useRawMovements()
   const current = editing ? movements.find((m) => m.id === editing) : undefined
   // Lo escrito y sin guardar: la ventana pregunta antes de perderlo.
   const [dirty, setDirty] = useState(false)
@@ -89,7 +88,7 @@ function FormBody({
   const toast = useUI((s) => s.toast)
   const [kind, setKind] = useState<Kind>(current?.kind ?? 'expense')
   const draftDate = useUI((s) => s.draftDate)
-  const [date, setDate] = useState(current ? shownDate(current) : (draftDate ?? today()))
+  const [date, setDate] = useState(current ? current.date : (draftDate ?? today()))
   const [amount, setAmount] = useState(current ? String(current.kind === 'transfer' ? current.amount : Math.abs(current.amount)).replace('.', ',') : '')
   const [concept, setConcept] = useState(current?.concept ?? '')
   const [pickedCategory, setPickedCategory] = useState(current?.categoryId ?? '')

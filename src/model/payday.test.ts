@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { monthlyTotals } from './series'
-import { bookMovements, dayOffset, paydayShifts, shownDate } from './payday'
+import { bookMovements, dayOffset, joinSplit, namesExtra, paydayShifts, shownDate, storedMovement } from './payday'
 import type { Movement } from './types'
 
 let seq = 0
@@ -66,5 +66,68 @@ describe('nómina inteligente', () => {
     // Sin nada que mover, el mismo array (no invalida memorias).
     const none = [mv('2026-06-02', 10, 'otros')]
     expect(bookMovements(none)).toBe(none)
+  })
+})
+
+describe('paga extra', () => {
+  const MONTHS = ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12', '2027-01']
+  const usual = () => ['2026-07-28', '2026-08-28', '2026-09-28', '2026-10-28', '2026-11-27'].map((d) => mv(d, 1850))
+  const income = (ms: Movement[]) => monthlyTotals(bookMovements(ms), MONTHS).map((r) => r.income)
+  const named = (m: Movement, concept: string) => ({ ...m, concept })
+
+  it('si llega aparte, se queda en el mes en que se cobra y la nómina pasa al siguiente', () => {
+    // Antes que la nómina, el mismo día o después, y sin que el concepto lo diga.
+    for (const day of ['2026-12-15', '2026-12-20', '2026-12-28', '2026-12-30']) {
+      const extra = mv(day, 1700)
+      const list = [...usual(), extra, mv('2026-12-28', 1850)]
+      expect(income(list), day).toEqual([0, 1850, 1850, 1850, 1850, 1850 + 1700, 1850])
+      expect(paydayShifts(list).series[0].extras).toBe(1)
+    }
+  })
+
+  it('si el concepto dice que es la extra, no se mueve aunque la nómina no haya llegado todavía', () => {
+    const list = [...usual(), named(mv('2026-12-22', 1850), 'PAGA EXTRA NAVIDAD')]
+    expect(income(list)).toEqual([0, 1850, 1850, 1850, 1850, 3700, 0])
+  })
+
+  it('una nómina que se adelanta en diciembre sigue pagando enero', () => {
+    expect(income([...usual(), mv('2026-12-21', 1850)])).toEqual([0, 1850, 1850, 1850, 1850, 1850, 1850])
+  })
+
+  it('si vienen en el mismo ingreso, una nómina normal pasa al mes siguiente y el resto se queda', () => {
+    const both = mv('2026-12-28', 3623.45)
+    const list = [...usual(), both]
+    expect(income(list)).toEqual([0, 1850, 1850, 1850, 1850, 1850 + 1773.45, 1850])
+    const parts = bookMovements(list).filter((m) => m.split)
+    expect(parts).toHaveLength(2)
+    expect(new Set(parts.map((m) => m.id)).size).toBe(2)
+    expect(parts.map(shownDate)).toEqual(['2026-12-28', '2026-12-28'])
+    // En las listas, una vez y entero, aunque el filtro solo deje una parte; y al guardar, el original.
+    for (const some of [parts, parts.slice(0, 1), parts.slice(1)]) {
+      expect(joinSplit(some)).toMatchObject([{ id: both.id, date: '2026-12-28', amount: 3623.45, concept: 'Nómina' }])
+      expect(storedMovement(joinSplit(some)[0])).toBe(both)
+    }
+    expect(parts.map(storedMovement)).toEqual([both, both])
+  })
+
+  it('también con dos extras al año y para quien cobra a primeros', () => {
+    const year = Array.from({ length: 12 }, (_, i) => mv(`2026-${String(i + 1).padStart(2, '0')}-27`, i === 5 || i === 11 ? 3700 : 1850))
+    expect(paydayShifts(year).series[0].extras).toBe(2)
+    expect(monthlyTotals(bookMovements(year), ['2026-06', '2026-07', '2026-12', '2027-01']).map((r) => r.income)).toEqual([3700, 1850, 3700, 1850])
+    const early = [...['2026-09-01', '2026-10-01', '2026-11-02', '2026-12-01', '2027-01-01'].map((d) => mv(d, 1850)), mv('2026-12-20', 1800)]
+    expect(income(early).slice(-2)).toEqual([3650, 1850])
+  })
+
+  it('una subida de sueldo o unos ingresos que varían no son una paga extra', () => {
+    const raise = [...usual(), mv('2026-12-28', 2100)]
+    expect(paydayShifts(raise).salaries.size).toBe(0)
+    const uneven = [900, 2400, 1500, 3100, 1200, 2900].map((a, i) => mv(`2026-${String(i + 7).padStart(2, '0')}-28`, a))
+    expect(paydayShifts(uneven).salaries.size).toBe(0)
+  })
+
+  it('reconoce cómo la llaman', () => {
+    for (const c of ['Paga extra', 'NOMINA EXTRA DICIEMBRE', 'Nómina y paga extra', 'P.EXTRA NAVIDAD', 'Paga extraordinaria'])
+      expect(namesExtra(c), c).toBe(true)
+    for (const c of ['Nómina diciembre', 'Nómina con extra prorrateada', 'Nómina y horas extra', 'Extracto']) expect(namesExtra(c), c).toBe(false)
   })
 })
