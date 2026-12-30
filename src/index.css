@@ -13,9 +13,12 @@
   --line-strong: rgb(255 255 255 / 0.16);
   --ink: #eef0ff;
   --ink-muted: #a3a8c3;
-  --ink-faint: #6b7092;
+  --ink-faint: #8b90ae;
   --accent: #8b5cf6;
   --accent-2: #22d3ee;
+  /* Botón principal: degradado más oscuro que los acentos para que el texto blanco se lea en los dos extremos. */
+  --cta-1: #7c3aed;
+  --cta-2: #0e7490;
   --income: #34d399;
   --expense: #fb7185;
   --transfer: #fbbf24;
@@ -37,14 +40,16 @@
   --line-strong: rgb(20 22 40 / 0.16);
   --ink: #12142a;
   --ink-muted: #4c5173;
-  --ink-faint: #8287a6;
+  --ink-faint: #626787;
   --accent: #7c3aed;
-  --accent-2: #0891b2;
-  --income: #059669;
-  --expense: #e11d48;
-  --transfer: #d97706;
-  --danger: #e11d48;
-  --warn: #d97706;
+  --accent-2: #0e7490;
+  --cta-1: #7c3aed;
+  --cta-2: #0e7490;
+  --income: #047857;
+  --expense: #be123c;
+  --transfer: #b45309;
+  --danger: #be123c;
+  --warn: #b45309;
   --glow: rgb(124 58 237 / 0.2);
   --aurora-1: rgb(124 58 237 / 0.1);
   --aurora-2: rgb(8 145 178 / 0.08);
@@ -63,6 +68,8 @@
   --color-ink-faint: var(--ink-faint);
   --color-accent: var(--accent);
   --color-accent-2: var(--accent-2);
+  --color-cta-1: var(--cta-1);
+  --color-cta-2: var(--cta-2);
   --color-income: var(--income);
   --color-expense: var(--expense);
   --color-transfer: var(--transfer);
@@ -96,6 +103,31 @@ body {
   background: var(--glow);
 }
 
+/*
+ * Con el dedo, nada que se pulse mide menos de 44 px (lo que ocupa la yema). Va en la capa base para que cada control
+ * pueda pedir más. Fuera quedan los enlaces dentro de un texto.
+ */
+@media (pointer: coarse) {
+  @layer base {
+    button:not(.hover\:underline),
+    select,
+    input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']) {
+      min-height: 2.75rem;
+    }
+    button:not(.hover\:underline):has(> svg:only-child) {
+      min-width: 2.75rem;
+    }
+    /* Controles que flotan sobre una escena: algo más bajos, para no taparla. */
+    .tap-compact button:not(.hover\:underline) {
+      min-height: 2.25rem;
+    }
+  }
+  /* Con menos de 16 px, el iPhone amplía la página al entrar en un campo y deja la app descolocada. */
+  .field:not(.text-3xl, .text-xl) {
+    font-size: 1rem;
+  }
+}
+
 @layer components {
   .glass {
     background: var(--surface);
@@ -114,9 +146,9 @@ body {
     background-clip: text;
     color: transparent;
   }
-  /* Texto con el color de su categoría (--c). En tema claro se oscurece para que se lea sobre blanco. */
+  /* Texto con el color de su categoría (--c): se aclara en tema oscuro y se oscurece en el claro para que se lea. */
   .chip-ink {
-    color: var(--c);
+    color: color-mix(in oklab, var(--c) 55%, white);
   }
   :root[data-theme='polar'] .chip-ink {
     color: color-mix(in oklab, var(--c) 55%, black);

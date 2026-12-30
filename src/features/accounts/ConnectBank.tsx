@@ -163,7 +163,7 @@ export function ConnectBank({ open, onClose, renew }: { open: boolean; onClose: 
               >
                 <Landmark size={16} className="shrink-0 text-ink-faint" />
                 <span className="flex-1 text-ink">{b.name}</span>
-                {b.beta && <span className="text-[10px] text-ink-faint uppercase">beta</span>}
+                {b.beta && <span className="text-[11px] text-ink-faint uppercase">beta</span>}
               </button>
             ))}
             {banks && !shown.length && <p className="px-3 py-2 text-sm text-ink-faint">Ningún banco con ese nombre en este país.</p>}

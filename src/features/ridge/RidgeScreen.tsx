@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { Crosshair, MousePointerClick, Play } from 'lucide-react'
+import { Crosshair, MousePointerClick, Play, SlidersHorizontal } from 'lucide-react'
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import { useCategories, useMovements, useSettings } from '../../data/hooks'
 import { withAlpha } from '../../lib/color'
@@ -33,6 +33,7 @@ export function RidgeScreen() {
   const colors = useSceneColors()
   const [hover, setHover] = useState<RidgeHover | null>(null)
   const [focusRow, setFocusRow] = useState<number | null>(null)
+  const [options, setOptions] = useState(false)
   const [recenter, setRecenter] = useState(0)
 
   const scoped = useMemo(
@@ -108,7 +109,7 @@ export function RidgeScreen() {
           </div>
         )}
 
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start gap-2 p-3">
+        <div className="tap-compact pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start gap-2 p-3">
           <div className="glass pointer-events-auto rounded-xl px-3 py-2 text-sm">
             <div className="font-semibold">
               {KIND_LABEL_PLURAL[ridge.kind]} por {per}
@@ -127,6 +128,16 @@ export function RidgeScreen() {
               options={KINDS.map((k) => ({ value: k, label: KIND_LABEL_PLURAL[k] }))}
               className="glass"
             />
+            {/* En el móvil, el detalle va plegado: tres filas de botones tapaban la cordillera. */}
+            <Button
+              variant="subtle"
+              className={clsx('glass sm:hidden', options && 'ring-1 ring-accent-2/60')}
+              onClick={() => setOptions(!options)}
+              aria-expanded={options}
+              aria-label="Opciones de la vista"
+            >
+              <SlidersHorizontal size={15} />
+            </Button>
             <Segmented<'root' | 'leaf'>
               value={ridge.level}
               onChange={(level) => ridge.setPrefs({ level })}
@@ -134,13 +145,13 @@ export function RidgeScreen() {
                 { value: 'root', label: 'Categorías' },
                 { value: 'leaf', label: 'Subcategorías' },
               ]}
-              className="glass"
+              className={clsx('glass', !options && 'max-sm:hidden')}
             />
             <Segmented<BucketChoice>
               value={ridge.bucket}
               onChange={(bucket) => ridge.setPrefs({ bucket })}
               options={(['auto', 'day', 'week', 'month'] as BucketChoice[]).map((b) => ({ value: b, label: BUCKET_LABEL[b] }))}
-              className="glass"
+              className={clsx('glass', !options && 'max-sm:hidden')}
             />
             <Button
               variant="subtle"

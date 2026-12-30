@@ -202,11 +202,11 @@ export function BackupReminder() {
   return (
     <div className="glass flex flex-wrap items-center gap-3 rounded-2xl border-warn/30 px-4 py-3 text-sm">
       <ShieldAlert size={18} className="shrink-0 text-warn" />
-      <span className="min-w-0 flex-1">
+      <span className="min-w-56 flex-1">
         {due.days == null ? 'Aún no has hecho ninguna copia.' : `Tu última copia es de hace ${due.days} días.`} Tus datos solo están en este dispositivo: si se
         pierde o se borra la app, se pierden con él.
       </span>
-      <Button size="sm" variant="primary" onClick={() => setOpen(true)}>
+      <Button size="sm" variant="primary" className="ml-auto" onClick={() => setOpen(true)}>
         <Lock size={13} /> Hacer copia
       </Button>
       <Button size="sm" variant="ghost" onClick={snooze} aria-label="Recordar dentro de una semana">

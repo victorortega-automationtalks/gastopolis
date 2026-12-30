@@ -94,7 +94,14 @@ export function ImportWizard() {
   ) : undefined
 
   return (
-    <Modal open={open} onClose={close} title={source ? `Importar · ${source.fileName}` : 'Importar movimientos'} wide footer={footer}>
+    <Modal
+      open={open}
+      onClose={close}
+      dirty={Boolean(source) && !busy}
+      title={source ? `Importar · ${source.fileName}` : 'Importar movimientos'}
+      wide
+      footer={footer}
+    >
       {error && (
         <div className="mb-4 flex items-start gap-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">
           <TriangleAlert size={16} className="mt-0.5 shrink-0" />
@@ -293,9 +300,9 @@ function CategoriesReview({
             <span className="min-w-0 flex-1 truncate">
               {c.name}
               {c.existingId ? (
-                <span className="ml-2 text-[10px] text-ink-faint">existente</span>
+                <span className="ml-2 text-[11px] text-ink-faint">existente</span>
               ) : (
-                <span className="ml-2 text-[10px] text-accent-2">nueva</span>
+                <span className="ml-2 text-[11px] text-accent-2">nueva</span>
               )}
             </span>
             <span className="num text-xs text-ink-faint">{c.count}</span>

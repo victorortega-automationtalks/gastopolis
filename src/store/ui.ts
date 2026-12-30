@@ -85,7 +85,8 @@ export const useUI = create<UIState>((set, get) => ({
     set({ route })
   },
   setFilters: (patch) => set({ filters: { ...get().filters, ...patch } }),
-  resetFilters: () => set({ filters: DEFAULT_FILTERS }),
+  // Con todo el periodo: volver al mes en curso dejaría la pantalla igual de vacía si este mes no hay nada.
+  resetFilters: () => set({ filters: { ...DEFAULT_FILTERS, period: { preset: 'all' } } }),
   openImport: (importOpen) => set({ importOpen }),
   editMovement: (editing, opts) => set({ editing, draftDate: opts?.date ?? null }),
   toast: (text, tone = 'ok', action) => {

@@ -75,7 +75,7 @@ export function LabelLayer({ specs, els }: { specs: LabelSpec[]; els: Map<string
           <div
             key={s.id}
             ref={register(s.id)}
-            className="absolute top-0 left-0 rounded-md bg-black/45 px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap text-white/75 backdrop-blur-sm"
+            className="absolute top-0 left-0 rounded-md bg-black/45 px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-white/75 backdrop-blur-sm"
             style={{ visibility: 'hidden' }}
           >
             {s.title}

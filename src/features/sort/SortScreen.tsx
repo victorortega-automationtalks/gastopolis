@@ -219,14 +219,14 @@ export function SortScreen() {
             </div>
             <div className="text-center">
               <div className="num text-lg font-semibold text-ink">{score.toLocaleString('es-ES')}</div>
-              <div className="text-[10px] tracking-wider text-ink-faint uppercase">puntos</div>
+              <div className="text-[11px] tracking-wider text-ink-faint uppercase">puntos</div>
             </div>
             <div className="text-center">
               <div className={clsx('num flex items-center justify-center gap-1 text-lg font-semibold', streak >= 3 ? 'text-warn' : 'text-ink')}>
                 <Flame size={16} className={clsx(streak >= 3 ? 'text-warn' : 'text-ink-faint')} />
                 {streak}
               </div>
-              <div className="text-[10px] tracking-wider text-ink-faint uppercase">racha</div>
+              <div className="text-[11px] tracking-wider text-ink-faint uppercase">racha</div>
             </div>
           </div>
         </div>
@@ -308,7 +308,7 @@ export function SortScreen() {
                   <span className="flex w-full items-center gap-2 text-sm font-semibold">
                     <CategoryIcon name={cat?.icon ?? 'Sparkles'} size={15} />
                     <span className="truncate">{o.name}</span>
-                    <kbd className="num ml-auto hidden rounded border border-line px-1 text-[10px] text-ink-faint sm:inline">{i + 1}</kbd>
+                    <kbd className="num ml-auto hidden rounded border border-line px-1 text-[11px] text-ink-faint sm:inline">{i + 1}</kbd>
                   </span>
                   <span className="text-[11px] text-ink-faint">
                     {o.categoryId ? REASON[o.reason] : <span className="font-medium text-accent-2">nueva · {REASON[o.reason]}</span>}
@@ -331,10 +331,10 @@ export function SortScreen() {
               onChange={(id) => void choose({ categoryId: id }, otherRef.current)}
             />
             <Button onClick={skip} disabled={busy}>
-              <SkipForward size={15} /> Saltar <kbd className="num hidden text-[10px] text-ink-faint sm:inline">S</kbd>
+              <SkipForward size={15} /> Saltar <kbd className="num hidden text-[11px] text-ink-faint sm:inline">S</kbd>
             </Button>
             <Button variant="ghost" onClick={() => void undo()} disabled={busy || !history.length}>
-              <Undo2 size={15} /> Deshacer <kbd className="num hidden text-[10px] text-ink-faint sm:inline">Z</kbd>
+              <Undo2 size={15} /> Deshacer <kbd className="num hidden text-[11px] text-ink-faint sm:inline">Z</kbd>
             </Button>
           </div>
           <label className="flex items-start gap-2 text-xs text-ink-muted">

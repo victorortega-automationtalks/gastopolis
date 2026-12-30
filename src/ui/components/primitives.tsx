@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { X } from 'lucide-react'
-import { useEffect, useId, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useSettings } from '../../data/hooks'
 import { withAlpha } from '../../lib/color'
@@ -26,8 +26,7 @@ export function Button({
         size === 'sm' && 'h-8 px-2.5 text-xs',
         size === 'md' && 'h-9 px-3.5 text-sm',
         size === 'lg' && 'h-12 px-5 text-base',
-        variant === 'primary' &&
-          'bg-gradient-to-r from-accent to-accent-2 text-white shadow-[0_0_24px_-6px_var(--glow)] hover:brightness-110 active:brightness-95',
+        variant === 'primary' && 'bg-gradient-to-r from-cta-1 to-cta-2 text-white shadow-[0_0_24px_-6px_var(--glow)] hover:brightness-110 active:brightness-95',
         variant === 'subtle' && 'border border-line bg-surface-2 text-ink hover:border-line-strong hover:bg-surface-2/80',
         variant === 'ghost' && 'text-ink-muted hover:bg-surface-2 hover:text-ink',
         variant === 'danger' && 'border border-danger/40 bg-danger/10 text-danger hover:bg-danger/20',
@@ -122,6 +121,10 @@ export function Segmented<T extends string>({
   )
 }
 
+/**
+ * Ventana (hoja desde abajo en el móvil). Con `dirty`, cerrarla sin querer (pulsar fuera, Esc o la ✕) pregunta antes:
+ * lo escrito no se pierde por un toque.
+ */
 export function Modal({
   open,
   onClose,
@@ -129,6 +132,7 @@ export function Modal({
   children,
   footer,
   wide,
+  dirty = false,
 }: {
   open: boolean
   onClose: () => void
@@ -136,17 +140,24 @@ export function Modal({
   children: ReactNode
   footer?: ReactNode
   wide?: boolean
+  dirty?: boolean
 }) {
+  const [asking, setAsking] = useState(false)
+  const confirming = asking && open && dirty
+  const leave = useCallback(() => {
+    if (dirty) return setAsking((a) => !a)
+    onClose()
+  }, [dirty, onClose])
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && leave()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  }, [open, leave])
   if (!open) return null
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6" role="dialog" aria-modal="true">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={leave} />
       <div
         className={clsx(
           'relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-line-strong bg-surface-solid shadow-2xl sm:rounded-2xl',
@@ -155,12 +166,36 @@ export function Modal({
       >
         <div className="flex items-center justify-between gap-4 border-b border-line px-5 py-4">
           <h2 className="font-display text-lg font-semibold">{title}</h2>
-          <button onClick={onClose} className="rounded-md p-1 text-ink-muted hover:bg-surface-2 hover:text-ink" aria-label="Cerrar">
+          <button
+            onClick={leave}
+            className="-my-1.5 flex h-9 w-9 items-center justify-center rounded-md text-ink-muted hover:bg-surface-2 hover:text-ink"
+            aria-label="Cerrar"
+          >
             <X size={18} />
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
-        {footer && (
+        {confirming && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-end gap-2 border-t border-warn/40 bg-warn/10 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          >
+            <span className="mr-auto text-sm font-medium">¿Cerrar sin guardar?</span>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setAsking(false)
+                onClose()
+              }}
+            >
+              Cerrar sin guardar
+            </Button>
+            <Button autoFocus onClick={() => setAsking(false)}>
+              Seguir
+            </Button>
+          </div>
+        )}
+        {footer && !confirming && (
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {footer}
           </div>

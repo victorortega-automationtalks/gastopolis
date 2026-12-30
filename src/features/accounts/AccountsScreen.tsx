@@ -287,10 +287,11 @@ function BankRow({
         {bank.balance && (
           <div className="text-right">
             <Money value={bank.balance.amount} className="font-semibold" />
-            <div className="text-[10px] text-ink-faint">saldo en el banco</div>
+            <div className="text-[11px] text-ink-faint">saldo en el banco</div>
           </div>
         )}
-        <div className="flex gap-1.5">
+        {/* En el móvil, en su propia línea y con «Quitar» en la otra punta: lejos de «Sincronizar», que es lo que se pulsa. */}
+        <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">
           {consent.state !== 'expired' && (
             <Button
               size="sm"
@@ -302,6 +303,7 @@ function BankRow({
               }
             >
               <RefreshCw size={14} className={clsx(busy && 'animate-spin')} />
+              <span className="sm:hidden">Sincronizar</span>
             </Button>
           )}
           {consent.state !== 'ok' && (
@@ -309,13 +311,15 @@ function BankRow({
               Renovar permiso
             </Button>
           )}
-          <DeleteAccount account={a} />
+          <span className="ml-auto sm:ml-3">
+            <DeleteAccount account={a} />
+          </span>
         </div>
       </div>
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
         <span className="text-ink-muted">{bank.lastSyncAt ? `Sincronizado ${ago(bank.lastSyncAt)}` : 'Aún sin sincronizar'}</span>
         {stats && stats.fresh > 0 && (
-          <button className="font-medium text-accent-2 hover:underline" onClick={showNew}>
+          <button className="text-left font-medium text-accent-2 hover:underline" onClick={showNew}>
             Última llegada: {stats.fresh} {stats.fresh === 1 ? 'movimiento' : 'movimientos'} ({ago(stats.latest)}) · ver
           </button>
         )}
