@@ -1,6 +1,6 @@
 import { Lightbulb, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useCategories, useRawMovements, useRules } from '../../data/hooks'
+import { useCategories, useMovements, useRules } from '../../data/hooks'
 import { applyRulesToExisting, createRule, ensureAutoCategory, reserveCategoryIds } from '../../data/repo'
 import { suggestRules, type RuleSuggestion } from '../../model/ruleSuggest'
 import { useUI } from '../../store/ui'
@@ -14,7 +14,7 @@ const NEW = 'new'
  * suelen tener (o la que propone la clasificación automática). Crear una la aplica también a lo que ya tienes.
  */
 export function RuleSuggestions({ onPick }: { onPick: (pattern: string) => void }) {
-  const { movements } = useRawMovements()
+  const { movements } = useMovements()
   const rules = useRules()
   const categories = useCategories()
   const [all, setAll] = useState(false)

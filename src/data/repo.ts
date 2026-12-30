@@ -5,7 +5,6 @@ import { signFor } from '../model/aggregate'
 import { findCategory, type AutoCategory, type AutoGroup } from '../model/autocat'
 import { REFUND_CATEGORY } from '../model/refunds'
 import { DEFAULT_SETTINGS, guessIcon } from '../model/defaults'
-import { storedMovement } from '../model/payday'
 import { previewRules } from '../model/rules'
 import type {
   Account,
@@ -180,9 +179,14 @@ export async function deleteMovements(ids: string[]): Promise<void> {
   await db.movements.bulkDelete(ids)
 }
 
+/** Lo que se guarda de un movimiento: nunca la fecha contable de la nómina inteligente, siempre la real. */
+export function toStored({ realDate, ...m }: Movement): Movement {
+  return realDate ? { ...m, date: realDate } : m
+}
+
 /** Vuelve a poner movimientos borrados (deshacer). */
 export async function restoreMovements(ms: Movement[]): Promise<void> {
-  await db.movements.bulkPut(ms.map(storedMovement))
+  await db.movements.bulkPut(ms.map(toStored))
 }
 
 const STARTER: [string, Kind][] = [

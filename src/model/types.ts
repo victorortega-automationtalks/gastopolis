@@ -34,11 +34,6 @@ export interface Movement {
    * `date` es la fecha contable. Ver `model/payday.ts`.
    */
   realDate?: ISODate
-  /**
-   * Solo en memoria, nunca se guarda: este movimiento es una parte de un cobro que traía la nómina y la paga extra
-   * juntas. `whole` es el movimiento guardado; `salary`, lo que cuenta en `month` («2027-01»).
-   */
-  split?: { whole: Movement; salary: number; month: string }
 }
 
 export type AccountKind = 'cash' | 'bank' | 'other'

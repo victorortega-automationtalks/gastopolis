@@ -1,5 +1,5 @@
 import { applyFilters } from './aggregate'
-import { joinSplit, shownDate } from './payday'
+import { shownDate } from './payday'
 import { DEFAULT_FILTERS, NEW_DAYS, shiftDays, type Filters } from './period'
 import { KINDS, type Category, type ISODate, type Movement } from './types'
 
@@ -42,7 +42,7 @@ export function searchEverywhere(filters: Filters): Filters {
 /** Cuántos movimientos más encontraría la búsqueda si no hubiera periodo ni otros filtros. */
 export function foundElsewhere(movements: Movement[], filters: Filters, categories: Category[], shown: number, now: ISODate): number {
   if (!filters.search.trim()) return 0
-  return joinSplit(applyFilters(movements, searchEverywhere(filters), categories, now)).length - shown
+  return applyFilters(movements, searchEverywhere(filters), categories, now).length - shown
 }
 
 /** Cuántos filtros hay puestos además del periodo y la búsqueda, que ya se ven en la barra. */

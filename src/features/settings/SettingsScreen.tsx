@@ -251,7 +251,7 @@ function PaydaySection() {
   return (
     <Section
       title="Nómina inteligente"
-      desc="Si cobras a finales de mes, ese dinero es para el mes siguiente: la nómina del 28 de septiembre cuenta en octubre. Si un mes llega tarde o pronto, se coloca en el mes que le toca. La paga extra se queda en el mes en que la cobras, también si viene en el mismo ingreso que la nómina. En las listas siempre ves la fecha real."
+      desc="Si cobras a finales de mes, ese dinero es para el mes siguiente: la nómina del 28 de septiembre cuenta en octubre. Si un mes llega tarde o pronto, se coloca en el mes que le toca. La paga extra (lo que llega antes del día 21) se queda en el mes en que la cobras. En las listas siempre ves la fecha real."
     >
       <Segmented<'on' | 'off'>
         value={on ? 'on' : 'off'}
@@ -267,7 +267,6 @@ function PaydaySection() {
             <li key={s.categoryId}>
               <span className="font-medium text-ink">{categories.get(s.categoryId)?.name ?? 'Ingreso'}</span>: {when(s.offset)}
               {s.shifted > 0 && ` · ${s.shifted} ${s.shifted === 1 ? 'cobro cuenta' : 'cobros cuentan'} para el mes siguiente`}
-              {s.extras > 0 && ` · ${s.extras} ${s.extras === 1 ? 'paga extra se queda' : 'pagas extra se quedan'} en su mes`}
             </li>
           ))}
         </ul>

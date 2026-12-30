@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import { FileSpreadsheet, Landmark, PenLine, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
-import { useAccounts, useRawMovements } from '../data/hooks'
+import { useAccounts, useMovements } from '../data/hooks'
 import { KIND_LABEL_PLURAL } from '../model/defaults'
 import { activeFilterCount } from '../model/movementList'
 import { NEW_DAYS, NO_ACCOUNT, type Origin } from '../model/period'
@@ -126,7 +126,7 @@ function AccountFilter() {
 }
 
 function OriginFilter() {
-  const { movements } = useRawMovements()
+  const { movements } = useMovements()
   const origin = useUI((s) => s.filters.origin) ?? 'all'
   const setFilters = useUI((s) => s.setFilters)
   const [since] = useState(() => Date.now() - NEW_DAYS * 86_400_000)
