@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildSample } from '../data/sample'
 import { goalProgress, suggestedEmergencyFund } from './goals'
-import { detectLeaks, summarizeLeaks } from './leaks'
+import { chargeKind, detectLeaks, summarizeLeaks } from './leaks'
 import { compileRules, countMatches, isValidRegex, previewRules, ruleMatcher } from './rules'
 import type { Category, Goal, Kind, Movement, Rule } from './types'
 
@@ -173,7 +173,26 @@ describe('fugas', () => {
     expect(subs).not.toContain('Alquiler piso')
     // La luz cambia cada mes: es un recibo, no una cuota que se olvida.
     expect(subs).not.toContain('Iberdrola')
-    expect(subs).toContain('Digi fibra + móvil')
+  })
+
+  it('la luz, la fibra y los seguros se comparan, no se cancelan; el agua o la comunidad ni eso', () => {
+    const bills = ofType('bill').map((l) => l.title)
+    expect(bills).toEqual(expect.arrayContaining(['Iberdrola', 'Digi fibra + móvil']))
+    expect(ofType('subscription').map((l) => l.title)).not.toContain('Digi fibra + móvil')
+    // Lo ya decidido cuando salían como suscripción se conserva.
+    expect(ofType('bill').every((l) => l.id.startsWith('sub:'))).toBe(true)
+    expect(chargeKind('RECIBO ENDESA ENERGIA', 'Facturas')).toBe('bill')
+    expect(chargeKind('Cuota mensual', 'Seguro coche')).toBe('bill')
+    expect(chargeKind('Recibo Aguas de Prueba', 'Casa')).toBe('unavoidable')
+    expect(chargeKind('Comunidad de propietarios', 'Hogar')).toBe('unavoidable')
+    expect(chargeKind('Movistar Plus+', 'Ocio')).toBe('subscription')
+    expect(chargeKind('Netflix', 'Suscripciones')).toBe('subscription')
+  })
+
+  it('un recibo entero no suma en lo que podrías recortar', () => {
+    const s = summarizeLeaks(leaks, [])
+    expect(s.cuttable).toHaveLength(leaks.length - ofType('bill').length)
+    expect(s.openYearly).toBeCloseTo(s.cuttable.filter((l) => l.period === 'year').reduce((a, l) => a + l.amount, 0))
   })
 
   it('el gasto hormiga no cuenta las cuotas pequeñas', () => {

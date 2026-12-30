@@ -13,7 +13,9 @@ import { baselineFrom, project, DEFAULT_ASSUMPTIONS } from './lab'
 import { detectLeaks } from './leaks'
 import { detectRecurring } from './recurring'
 import { seriesByBucket } from './ridgeSeries'
-import { budgetStatus, monthProjection, noSpendStreak } from './insights'
+import { dailyAllowance } from './allowance'
+import { suggestBudgets } from './budgets'
+import { budgetStatus, monthProjection, noSpendStreak, paceCause } from './insights'
 import { buildFrames } from './timeline'
 import { buildReports } from './reports/build'
 import { REPORTS } from './reports/catalog'
@@ -62,6 +64,11 @@ describe('rendimiento con 12.000 movimientos', () => {
       monthProjection(movements, asOf),
       noSpendStreak(movements, asOf),
     ])
+    time('Inicio: lo que puedes gastar y el porqué', () => [
+      dailyAllowance(movements, detectRecurring(movements, asOf), asOf),
+      paceCause(movements, categories, asOf),
+    ])
+    time('presupuestos sugeridos', () => suggestBudgets(movements, categories, asOf))
     time('sugerencias de reglas', () => suggestRules(movements, [], categories, []))
     time('asignar categorías automáticamente', () =>
       planAutoAssign(

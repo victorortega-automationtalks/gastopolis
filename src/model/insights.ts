@@ -131,4 +131,56 @@ export function usualPace(movements: Pick<Movement, 'date' | 'amount' | 'kind'>[
   return { spent: round2(spent), usual: usual == null ? null : round2(usual), months: used.length }
 }
 
+export interface PaceCause {
+  categoryId: string
+  name: string
+  /** Cuánto más (o menos, en negativo) que de costumbre en esa categoría. */
+  diff: number
+}
+
+/**
+ * El porqué de `usualPace`: la categoría (de primer nivel) que más empuja en el mismo sentido que la diferencia total.
+ * Null si no hay diferencia o si está repartida: señalar a una que pesa poco sería echarle la culpa sin razón.
+ */
+export function paceCause(movements: Movement[], categories: Category[], today: ISODate, months = 3): PaceCause | null {
+  const { spent, usual, months: used } = usualPace(movements, today, months)
+  if (usual == null || spent === usual) return null
+  const total = spent - usual
+  const day = +today.slice(8, 10)
+  const [y, m] = today.split('-').map(Number)
+  const from = new Date(Date.UTC(y, m - 1 - months, 1)).toISOString().slice(0, 10)
+  const byId = new Map(categories.map((c) => [c.id, c]))
+  const rootOf = (id: string) => {
+    const seen = new Set<string>()
+    for (let c = byId.get(id); c?.parentId && !seen.has(c.id); c = byId.get(c.parentId)) {
+      seen.add(c.id)
+      id = c.parentId
+    }
+    return id
+  }
+  const roots = new Map(categories.map((c) => [c.id, rootOf(c.id)]))
+  const diffs = new Map<string, number>()
+  for (const mv of movements) {
+    if (mv.kind !== 'expense' || mv.date < from || mv.date > today || +mv.date.slice(8, 10) > day) continue
+    const id = roots.get(mv.categoryId) ?? mv.categoryId
+    const share = mv.date.slice(0, 7) === today.slice(0, 7) ? 1 : -1 / used
+    diffs.set(id, (diffs.get(id) ?? 0) - mv.amount * share)
+  }
+  const [top] = [...diffs].sort((a, b) => (b[1] - a[1]) * Math.sign(total))
+  if (!top || top[1] / total < 0.4) return null
+  return { categoryId: top[0], name: byId.get(top[0])?.name ?? 'Sin categoría', diff: round2(top[1]) }
+}
+
+/** El concepto en el que más se ha ido de unas categorías, entre dos fechas. */
+export function mainConcept(movements: Movement[], categoryIds: Set<string>, from: ISODate, to: ISODate): string | null {
+  const by = new Map<string, { label: string; total: number }>()
+  for (const mv of movements) {
+    if (mv.kind !== 'expense' || mv.date < from || mv.date > to || !categoryIds.has(mv.categoryId)) continue
+    const c = by.get(mv.conceptKey) ?? { label: mv.concept, total: 0 }
+    c.total -= mv.amount
+    by.set(mv.conceptKey, c)
+  }
+  return [...by.values()].sort((a, b) => b.total - a.total)[0]?.label ?? null
+}
+
 const round2 = (n: number) => Math.round(n * 100) / 100

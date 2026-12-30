@@ -233,6 +233,13 @@ export async function createCategory(input: { name: string; kind: Kind; parentId
   return id
 }
 
+/** Pone (o quita, con undefined) el presupuesto mensual de varias categorías a la vez. */
+export async function setBudgets(budgets: { id: string; budget: number | undefined }[]): Promise<void> {
+  await db.transaction('rw', db.categories, async () => {
+    for (const b of budgets) await db.categories.update(b.id, { budgetMonthly: b.budget })
+  })
+}
+
 export async function updateCategory(
   id: string,
   patch: Partial<Pick<Category, 'name' | 'color' | 'icon' | 'budgetMonthly' | 'parentId' | 'order'>>,
