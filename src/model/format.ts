@@ -59,3 +59,11 @@ export function fmtMonth(key: string, long = false): string {
 export function monthName(m: number): string {
   return MONTHS_LONG[m - 1]
 }
+
+const WEEKDAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado']
+
+/** «sábado 12 de octubre de 2026». */
+export function longDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  return `${WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d} de ${MONTHS_LONG[m - 1]} de ${y}`
+}

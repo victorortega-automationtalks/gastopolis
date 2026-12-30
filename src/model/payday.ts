@@ -1,3 +1,4 @@
+import { normalizeKey } from '../lib/text'
 import type { ISODate, Movement } from './types'
 
 /**
@@ -9,10 +10,16 @@ import type { ISODate, Movement } from './types'
  *   octubre, también cuenta para octubre (no hay dos nóminas en un mes ni ninguna en otro).
  * - Si suele llegar a primeros, cuenta para su mes; y si un mes se adelanta al 29 del anterior, para el siguiente.
  *
+ * La paga extra no es el sueldo del mes siguiente: se queda en el mes en que se cobra. Llega aparte de la nómina y
+ * antes que ella (entre el 5 y el 20), así que basta la fecha: solo cuenta para el mes siguiente lo que llega a final
+ * de mes. No se estima nada por el importe.
+ *
  * La fecha real no se toca: solo los cálculos por mes ven la fecha contable (el día 1 del mes imputado).
  */
 
 const DAY = 86_400_000
+/** Primer día del mes en que un cobro puede ser ya la nómina del mes siguiente (en diciembre se suele adelantar). */
+const PAYDAY_FROM = 21
 const toMs = (d: ISODate) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10))
 const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate()
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -25,6 +32,12 @@ const firstOf = (y: number, m: number): ISODate => {
 export function dayOffset(date: ISODate): number {
   const [y, m, d] = date.split('-').map(Number)
   return d >= 16 ? d - daysIn(y, m) - 1 : d - 1
+}
+
+/** «Paga extra», «Nómina extraordinaria»…: si lo dice el concepto, no pasa al mes siguiente llegue el día que llegue. */
+export function namesExtra(concept: string): boolean {
+  const c = normalizeKey(concept)
+  return !/prorrat|horas? extra/.test(c) && /\b(pagas?|nomina)\b.{0,20}\bextra\b|\bp\.? ?extra\b|\bextraordinaria/.test(c)
 }
 
 export interface PaydaySeries {
@@ -62,7 +75,8 @@ export function paydayShifts(movements: Movement[]): { shifts: Map<string, ISODa
     const big = median(list.map((m) => m.amount)) * 0.5
     const main = list.filter((m) => m.amount >= big)
     const months = new Set(main.map((m) => m.date.slice(0, 7)))
-    // Una vez al mes (con margen para algún mes con dos, cuando una se adelanta), y al menos tres meses.
+    // Una vez al mes (con margen para las pagas extra y para algún mes con dos, cuando una se adelanta), y al menos
+    // tres meses.
     if (months.size < 3 || main.length > months.size * 1.35) continue
     // Y de verdad periódico: llega la mayoría de los meses y siempre por las mismas fechas (±4 días). Una venta de
     // segunda mano de vez en cuando no es una nómina.
@@ -74,7 +88,8 @@ export function paydayShifts(movements: Movement[]): { shifts: Map<string, ISODa
     if (median(offsets.map((o) => Math.abs(o - offset))) > 4) continue
     let shifted = 0
     for (const m of main) {
-      const [y, mo] = m.date.split('-').map(Number)
+      const [y, mo, day] = m.date.split('-').map(Number)
+      if (day < PAYDAY_FROM || namesExtra(m.concept)) continue
       const t = toMs(m.date)
       // Candidatos: su propio mes y el siguiente. Gana el que espera el cobro más cerca de cuando llegó.
       const own = toMs(firstOf(y, mo)) + offset * DAY

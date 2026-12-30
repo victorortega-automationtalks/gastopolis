@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { monthlyTotals } from './series'
-import { bookMovements, dayOffset, paydayShifts, shownDate } from './payday'
+import { bookMovements, dayOffset, namesExtra, paydayShifts, shownDate } from './payday'
 import type { Movement } from './types'
 
 let seq = 0
@@ -66,5 +66,28 @@ describe('nómina inteligente', () => {
     // Sin nada que mover, el mismo array (no invalida memorias).
     const none = [mv('2026-06-02', 10, 'otros')]
     expect(bookMovements(none)).toBe(none)
+  })
+})
+
+describe('paga extra', () => {
+  const usual = () => ['2026-07-28', '2026-08-28', '2026-09-25', '2026-10-28', '2026-11-27'].map((d) => mv(d, 1850))
+  const income = (ms: Movement[]) => monthlyTotals(bookMovements(ms), ['2026-11', '2026-12', '2027-01']).map((r) => r.income)
+
+  it('llega entre el 5 y el 20 y se queda en su mes; la nómina de final de mes pasa al siguiente', () => {
+    for (const day of ['05', '14', '20'])
+      for (const amount of [1100, 1850, 2300])
+        expect(income([...usual(), mv(`2026-12-${day}`, amount), mv('2026-12-28', 1850)]), day).toEqual([1850, 1850 + amount, 1850])
+  })
+
+  it('no hace falta que haya llegado la nómina, ni cambia nada por el importe', () => {
+    expect(income([...usual(), mv('2026-12-15', 1850)])).toEqual([1850, 3700, 0])
+    expect(income([...usual(), mv('2026-12-28', 3700)])).toEqual([1850, 1850, 3700])
+  })
+
+  it('una nómina adelantada en diciembre sigue pagando enero, y si el concepto dice «extra» no pasa', () => {
+    expect(income([...usual(), mv('2026-12-22', 1850)])).toEqual([1850, 1850, 1850])
+    expect(income([...usual(), { ...mv('2026-12-24', 1800), concept: 'PAGA EXTRA NAVIDAD' }, mv('2026-12-28', 1850)])).toEqual([1850, 3650, 1850])
+    for (const c of ['Paga extra', 'NOMINA EXTRA DICIEMBRE', 'P.EXTRA NAVIDAD', 'Paga extraordinaria']) expect(namesExtra(c), c).toBe(true)
+    for (const c of ['Nómina diciembre', 'Nómina con extra prorrateada', 'Nómina y horas extra', 'Extracto']) expect(namesExtra(c), c).toBe(false)
   })
 })

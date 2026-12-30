@@ -2,7 +2,7 @@ import { paletteColor } from '../lib/color'
 import { newId } from '../lib/id'
 import { normalizeKey } from '../lib/text'
 import { signFor } from '../model/aggregate'
-import { findCategory, type AutoCategory, type AutoGroup } from '../model/autocat'
+import { findCategory, type AutoCategory } from '../model/autocat'
 import { REFUND_CATEGORY } from '../model/refunds'
 import { DEFAULT_SETTINGS, guessIcon } from '../model/defaults'
 import { previewRules } from '../model/rules'
@@ -528,7 +528,14 @@ export async function deleteScenario(id: string): Promise<void> {
 
 const ACCOUNT_COLORS: Record<AccountKind, string> = { cash: '#16a34a', bank: '#2563eb', other: '#7c3aed' }
 
-export async function createAccount(input: { name: string; kind: AccountKind; color?: string; bank?: BankLink }): Promise<string> {
+export async function createAccount(input: {
+  name: string
+  kind: AccountKind
+  color?: string
+  icon?: string
+  opening?: number
+  bank?: BankLink
+}): Promise<string> {
   const id = newId()
   const order = (await db.accounts.count()) + 1
   await db.accounts.add({
@@ -537,6 +544,8 @@ export async function createAccount(input: { name: string; kind: AccountKind; co
     kind: input.kind,
     color: input.color ?? ACCOUNT_COLORS[input.kind],
     order,
+    icon: input.icon,
+    opening: input.opening,
     bank: input.bank,
   })
   return id
@@ -544,6 +553,44 @@ export async function createAccount(input: { name: string; kind: AccountKind; co
 
 export async function updateAccount(id: string, patch: Partial<Omit<Account, 'id'>>): Promise<void> {
   await db.accounts.update(id, patch)
+}
+
+const netOf = (ms: Movement[]) => ms.reduce((a, m) => a + m.amount, 0)
+const cents = (n: number) => Math.round(n * 100) / 100
+
+/** «Ahora hay X»: ajusta lo que había antes de lo apuntado para que el saldo sea ese. Sin importe, deja de saberse. */
+export async function setAccountBalance(id: string, balance: number | undefined): Promise<void> {
+  await db.transaction('rw', db.accounts, db.movements, async () => {
+    const net = netOf(await db.movements.filter((m) => m.accountId === id).toArray())
+    await db.accounts.update(id, { opening: balance === undefined ? undefined : cents(balance - net) })
+  })
+}
+
+/** Cambia de sitio una cuenta con la de al lado. */
+export async function moveAccount(id: string, dir: -1 | 1): Promise<void> {
+  await db.transaction('rw', db.accounts, async () => {
+    const all = await db.accounts.orderBy('order').toArray()
+    const i = all.findIndex((a) => a.id === id)
+    const j = i + dir
+    if (i < 0 || j < 0 || j >= all.length) return
+    ;[all[i], all[j]] = [all[j], all[i]]
+    await db.accounts.bulkPut(all.map((a, k) => ({ ...a, order: k + 1 })))
+  })
+}
+
+/**
+ * Pone en una cuenta los movimientos que no tienen ninguna (con `out`, los devuelve a «sin cuenta»). El saldo que tenía la
+ * cuenta no cambia: son movimientos que ya habían pasado. Devuelve los ids, para deshacer.
+ */
+export async function assignAccount(accountId: string, to: 'in' | 'out' = 'in', ids?: string[]): Promise<string[]> {
+  return db.transaction('rw', db.accounts, db.movements, async () => {
+    const wanted = ids && new Set(ids)
+    const ms = await db.movements.filter((m) => (wanted ? wanted.has(m.id) : true) && (to === 'in' ? !m.accountId : m.accountId === accountId)).toArray()
+    await db.movements.bulkPut(ms.map((m) => ({ ...m, accountId: to === 'in' ? accountId : undefined })))
+    const a = await db.accounts.get(accountId)
+    if (a?.opening !== undefined) await db.accounts.update(accountId, { opening: cents(a.opening + (to === 'in' ? -1 : 1) * netOf(ms)) })
+    return ms.map((m) => m.id)
+  })
 }
 
 /** Cambia solo el enlace con el banco (estado de la sincronización, sesión renovada…). */
@@ -587,14 +634,39 @@ export async function ensureAutoCategory(auto: AutoCategory): Promise<string> {
   return findCategory(auto, await db.categories.toArray()) ?? createCategory({ name: auto.name, kind: auto.kind })
 }
 
-/** Aplica lo elegido de «Asignar automáticamente»: crea las categorías que falten y mueve cada grupo a la suya. */
-export async function applyAutoAssign(groups: Pick<AutoGroup, 'auto' | 'ids'>[]): Promise<number> {
-  let n = 0
-  for (const g of groups) {
-    await recategorize(g.ids, await ensureAutoCategory(g.auto))
-    n += g.ids.length
-  }
-  return n
+export interface ClassifyItem {
+  ids: string[]
+  /** La categoría elegida, o la que hay que crear. */
+  categoryId?: string
+  auto?: AutoCategory
+  /** Para que los que lleguen después vengan ya clasificados (si no hay ya una regla igual). */
+  rule?: Pick<Rule, 'matchType' | 'pattern'>
+}
+
+/** Clasifica varios grupos de una vez, todo o nada. Devuelve la regla creada para cada uno, para poder deshacerlo. */
+export async function classifyMany(items: ClassifyItem[]): Promise<(string | undefined)[]> {
+  return db.transaction('rw', db.movements, db.categories, db.rules, async () => {
+    const out: (string | undefined)[] = []
+    const same = (r: Pick<Rule, 'matchType' | 'pattern'>) => `${r.matchType}|${r.pattern.trim().toLowerCase()}`
+    const known = new Set((await db.rules.toArray()).map(same))
+    for (const it of items) {
+      const categoryId = it.categoryId ?? (it.auto && (await ensureAutoCategory(it.auto)))
+      if (!categoryId) throw new Error('Falta la categoría')
+      await recategorize(it.ids, categoryId)
+      const isNew = !!it.rule && !known.has(same(it.rule))
+      if (isNew) known.add(same(it.rule!))
+      out.push(isNew ? await createRule({ ...it.rule!, categoryId }) : undefined)
+    }
+    return out
+  })
+}
+
+/** Deshace una clasificación: los movimientos vuelven como estaban y se quitan las reglas que creó. */
+export async function undoClassify(before: Movement[], ruleIds: (string | undefined)[]): Promise<void> {
+  await db.transaction('rw', db.movements, db.rules, async () => {
+    await restoreMovements(before)
+    await db.rules.bulkDelete(ruleIds.filter((id): id is string => !!id))
+  })
 }
 
 /**

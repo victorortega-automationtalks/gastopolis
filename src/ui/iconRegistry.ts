@@ -1,6 +1,7 @@
 import {
   ArrowLeftRight,
   Baby,
+  Banknote,
   Beer,
   Bitcoin,
   BookOpen,
@@ -11,6 +12,7 @@ import {
   CircleDashed,
   Coffee,
   Coins,
+  CreditCard,
   Cpu,
   Dices,
   Droplets,
@@ -57,6 +59,8 @@ import {
 } from 'lucide-react'
 
 export const CATEGORY_ICONS: Record<string, LucideIcon> = {
+  Banknote,
+  CreditCard,
   ShoppingCart,
   UtensilsCrossed,
   Coffee,

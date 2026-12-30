@@ -23,7 +23,7 @@ import { REPORTS } from './reports/catalog'
 import { reportsToPdf } from './reports/pdf'
 import { reportsToXlsx } from './reports/sheet'
 import { DEFAULT_SETTINGS } from './defaults'
-import { planAutoAssign } from './autocat'
+import { classifyRows } from './classify'
 import { suggestRules } from './ruleSuggest'
 
 /**
@@ -72,11 +72,11 @@ describe('rendimiento con 12.000 movimientos', () => {
     time('cierre del mes', () => monthClose(movements, categories, [], '2026-09'))
     time('presupuestos sugeridos', () => suggestBudgets(movements, categories, asOf))
     time('sugerencias de reglas', () => suggestRules(movements, [], categories, []))
-    time('asignar categorías automáticamente', () =>
-      planAutoAssign(
-        movements.map((m) => ({ ...m, source: 'bank' as const })),
-        categories,
-        categories.map((c) => c.id),
+    time('Clasificar: propuestas con todo sin clasificar', () =>
+      classifyRows(
+        movements,
+        [...categories, { id: 'sin', name: 'Sin clasificar', kind: 'expense' }],
+        [...new Set(movements.map((m) => m.categoryId))].slice(0, 6),
       ),
     )
     time('Laboratorio (10 años)', () => project(baselineFrom(movements, categories, asOf), [], { ...DEFAULT_ASSUMPTIONS, years: 10 }))

@@ -1,10 +1,12 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 
-export type CardId = 'hero' | 'review' | 'city' | 'kpis' | 'flow' | 'river' | 'top' | 'goals' | 'leaks' | 'budgets' | 'upcoming' | 'subscriptions' | 'streak'
+export type CardId =
+  'hero' | 'accounts' | 'review' | 'city' | 'kpis' | 'flow' | 'river' | 'top' | 'goals' | 'leaks' | 'budgets' | 'upcoming' | 'subscriptions' | 'streak'
 
 export const CARD_LABEL: Record<CardId, string> = {
   hero: 'Este mes',
+  accounts: 'Tus cuentas',
   review: 'Para revisar',
   city: 'Mini-ciudad',
   kpis: 'Indicadores',
@@ -21,6 +23,7 @@ export const CARD_LABEL: Record<CardId, string> = {
 
 export const DEFAULT_ORDER: CardId[] = [
   'hero',
+  'accounts',
   'top',
   'flow',
   'review',
@@ -71,10 +74,13 @@ export const useDashboard = create<DashboardPrefs>()(
       // v1: Inicio simplificado. A quien venía de antes se le ocultan también las tarjetas secundarias (se recuperan en
       // «Personalizar»).
       // v2: Inicio como resumen. Se vuelve al orden y las tarjetas por defecto (lo demás sigue en «Personalizar»).
-      version: 2,
+      // v3: «Tus cuentas», al lado de «Este mes».
+      version: 3,
       migrate: (saved, version) => {
         const s = saved as Partial<DashboardPrefs>
-        return version < 2 ? { ...s, order: DEFAULT_ORDER, hidden: DEFAULT_HIDDEN } : s
+        if (version < 2) return { ...s, order: DEFAULT_ORDER, hidden: DEFAULT_HIDDEN }
+        if (version < 3 && s.order) return { ...s, order: s.order.flatMap((id) => (id === 'hero' ? (['hero', 'accounts'] as CardId[]) : id)) }
+        return s
       },
       storage: createJSONStorage(() => localStorage),
       partialize: ({ order, hidden }) => ({ order, hidden }),

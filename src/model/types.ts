@@ -81,6 +81,10 @@ export interface Account {
   color: string
   order: number
   archived?: boolean
+  /** Icono elegido (de `iconRegistry`); si no, el de su tipo. */
+  icon?: string
+  /** Cuentas sin banco: lo que había antes de lo apuntado. Saldo = esto + la suma de sus movimientos. */
+  opening?: number
   bank?: BankLink
 }
 
