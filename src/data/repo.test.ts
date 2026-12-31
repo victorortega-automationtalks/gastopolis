@@ -32,6 +32,7 @@ import {
   getSettings,
   loadSample,
   mergeCategories,
+  moveToCategory,
   moveAccount,
   moveRule,
   recategorize,
@@ -205,6 +206,28 @@ describe('categorías', () => {
     const names = (await queries.categoriesInOrder()).map((c) => c.name)
     expect(names.slice(names.indexOf('Ahorro D'))).toEqual(['Ahorro D', 'Nueva D', 'Detrás D'])
 
+    await undoCategoryChange(change)
+    expect(await everything()).toEqual(before)
+  })
+
+  it('mover a otra que ya existe se lleva solo lo elegido y sus reglas, sin tocar importes, y se deshace', async () => {
+    const a = await createCategory({ name: 'Gasto M', kind: 'expense' })
+    const t = await createCategory({ name: 'Traspasos M', kind: 'transfer' })
+    const i = await createCategory({ name: 'Ingreso M', kind: 'income' })
+    const m1 = await addMovement({ date: '2026-10-01', amount: 10, concept: 'Zurba', categoryId: a })
+    const m2 = await addMovement({ date: '2026-10-01', amount: 20, concept: 'Quelo', categoryId: a })
+    await createRule({ matchType: 'contains', pattern: 'zurba', categoryId: a })
+    const before = await everything()
+    await expect(moveToCategory(a, [m1], i)).rejects.toThrow(/tipo/)
+    await expect(moveToCategory(a, [m1], a)).rejects.toThrow(/Elige/)
+    const change = await moveToCategory(a, [m1], t)
+    expect((await db.movements.bulkGet([m1, m2])).map((m) => [m!.categoryId, m!.kind, m!.amount])).toEqual([
+      [t, 'transfer', -10],
+      [a, 'expense', -20],
+    ])
+    expect((await db.rules.toArray())[0].set.categoryId).toBe(t)
+    // De traspasos a ingreso, solo lo que entra.
+    await expect(moveToCategory(t, [m1], i)).rejects.toThrow(/tipo/)
     await undoCategoryChange(change)
     expect(await everything()).toEqual(before)
   })

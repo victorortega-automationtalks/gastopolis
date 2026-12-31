@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classifyRows, fitOptions, groupKey, pendingGroups, popularCategories } from './classify'
+import { classifyRows, fitOptions, groupKey, isPending, pendingGroups, popularCategories } from './classify'
 import { longDate } from './format'
 
 const cats = [
@@ -104,6 +104,13 @@ describe('Clasificar', () => {
     // Corto y desconocido: solo, «zeno» saldría dentro de otras palabras. Una marca del catálogo, en cambio, basta.
     expect(keys('Zeno Bazar 1', 'Lidl Cuenca', 'Lidl Madrid')).toEqual(['zeno bazar', 'lidl', 'lidl'])
     expect(keys('Xz Trincolandia 22', 'Xz Trincolandia 23')).toEqual(['xz trincolandia', 'xz trincolandia'])
+  })
+
+  it('la lista enseña todo lo que cuenta el número del menú: también conceptos sin letras, y nada de 0 €', () => {
+    const ms = [mv('?', -5, reserve[0]), mv('000123', -6, reserve[0]), mv('', -7, reserve[0]), mv('Zurba', 0, reserve[0]), mv('Zurba', -8, reserve[0])]
+    const ids = pendingGroups(ms, reserve).flatMap((g) => g.ids)
+    expect(ids).toHaveLength(ms.filter((m) => isPending(m, new Set(reserve))).length)
+    expect(ids).toHaveLength(4)
   })
 
   it('en la fila ampliada cada categoría tiene su hueco; lo propio que no cabe ocupa el último', () => {

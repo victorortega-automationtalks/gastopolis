@@ -8,7 +8,7 @@ import { goalsAfterMerge, mergedBudget, parentsAfterMerge, rulesAfterSplit } fro
 import type { Lever } from '../model/lab'
 import { REFUND_CATEGORY } from '../model/refunds'
 import { DEFAULT_SETTINGS, guessIcon } from '../model/defaults'
-import { previewRules } from '../model/rules'
+import { previewRules, ruleAppliesTo } from '../model/rules'
 import type {
   Account,
   AccountKind,
@@ -282,7 +282,7 @@ export interface CategoryChange {
   /** Dónde están ahora los movimientos que han cambiado de categoría… */
   to: string
   /** … y dónde estaban. */
-  moved: { id: string; categoryId: string }[]
+  moved: { id: string; categoryId: string; kind: Kind }[]
   categories: Category[]
   rules: Rule[]
   goals: Goal[]
@@ -349,7 +349,7 @@ export async function mergeCategories(from: string[], into: string, patch: { nam
     await db.categories.bulkPut([next, ...all.filter((c) => c.id !== into && parents.has(c.id)).map((c) => ({ ...c, parentId: parents.get(c.id)! }))])
     return {
       to: into,
-      moved: ms.map((m) => ({ id: m.id, categoryId: m.categoryId })),
+      moved: ms.map((m) => ({ id: m.id, categoryId: m.categoryId, kind: m.kind })),
       categories: all.filter((c) => c.id === into || gone.has(c.id) || parents.has(c.id)),
       ...refs,
     }
@@ -386,17 +386,51 @@ export async function splitCategory(id: string, movementIds: string[], name: str
     await db.rules.bulkPut(rules.map((r) => ({ ...r, set: { ...r.set, categoryId: created } })))
     const goals = (await db.goals.toArray()).filter((g) => g.linkedCategoryIds.includes(id))
     await db.goals.bulkPut(goals.map((g) => ({ ...g, linkedCategoryIds: [...g.linkedCategoryIds, created] })))
-    return { to: created, created, moved: moved.map((m) => ({ id: m.id, categoryId: id })), categories: [], rules, goals, scenarios: [], classified: [] }
+    return {
+      to: created,
+      created,
+      moved: moved.map((m) => ({ id: m.id, categoryId: id, kind: m.kind })),
+      categories: [],
+      rules,
+      goals,
+      scenarios: [],
+      classified: [],
+    }
   })
 }
 
-/** Deshace una fusión o una división. Los movimientos que se hayan cambiado después a otra categoría se quedan donde están. */
+/**
+ * Pasa unos movimientos de una categoría a otra que ya existe, con las reglas que solo eran suyas. Vale del mismo tipo o
+ * a traspasos; de traspasos, a gasto solo lo que sale y a ingreso solo lo que entra: ningún importe cambia de signo.
+ */
+export async function moveToCategory(id: string, movementIds: string[], to: string): Promise<CategoryChange> {
+  return db.transaction('rw', CATEGORY_TABLES, async () => {
+    const target = await db.categories.get(to)
+    if (!target || to === id) throw new Error('Elige a qué categoría pasan')
+    const wanted = new Set(movementIds)
+    const own = await db.movements.where('categoryId').equals(id).toArray()
+    const moved = own.filter((m) => wanted.has(m.id))
+    if (!moved.length) throw new Error('Elige qué movimientos pasan')
+    if (moved.some((m) => !ruleAppliesTo(target.kind, m.kind, m.amount))) throw new Error('Esos movimientos no encajan con el tipo de esa categoría')
+    await db.movements.bulkPut(moved.map((m) => ({ ...m, categoryId: to, kind: target.kind })))
+    const rules = rulesAfterSplit(
+      await db.rules.toArray(),
+      id,
+      moved,
+      own.filter((m) => !wanted.has(m.id)),
+    )
+    await db.rules.bulkPut(rules.map((r) => ({ ...r, set: { ...r.set, categoryId: to } })))
+    return { to, moved: moved.map((m) => ({ id: m.id, categoryId: id, kind: m.kind })), categories: [], rules, goals: [], scenarios: [], classified: [] }
+  })
+}
+
+/** Deshace una fusión, una división o un cambio de categoría. Los movimientos que se hayan cambiado después a otra categoría se quedan donde están. */
 export async function undoCategoryChange(c: CategoryChange): Promise<void> {
   await db.transaction('rw', CATEGORY_TABLES, async () => {
-    const was = new Map(c.moved.map((m) => [m.id, m.categoryId]))
+    const was = new Map(c.moved.map((m) => [m.id, { categoryId: m.categoryId, kind: m.kind }]))
     const ms = (await db.movements.bulkGet([...was.keys()])).filter((m): m is Movement => !!m && m.categoryId === c.to)
     await db.categories.bulkPut(c.categories)
-    await db.movements.bulkPut(ms.map((m) => ({ ...m, categoryId: was.get(m.id)! })))
+    await db.movements.bulkPut(ms.map((m) => ({ ...m, ...was.get(m.id)! })))
     await db.rules.bulkPut(c.rules)
     await db.goals.bulkPut(c.goals)
     await db.scenarios.bulkPut(c.scenarios)
