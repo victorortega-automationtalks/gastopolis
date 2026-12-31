@@ -1,3 +1,4 @@
+import type { FineFilters } from './fineFilter'
 import type { ISODate, Kind } from './types'
 
 export type PeriodPreset = 'all' | 'thisMonth' | 'lastMonth' | 'last3' | 'last12' | 'thisYear' | 'lastYear' | 'year' | 'custom'
@@ -20,6 +21,8 @@ export interface Filters {
   accountIds?: string[]
   /** De dónde vienen: del banco, apuntados a mano, importados, o lo que el banco ha traído en los últimos 7 días. */
   origin?: Origin
+  /** Importe, concepto, días, repetición… Al saltar a unos movimientos concretos hay que quitarlos (`fine: undefined`). */
+  fine?: FineFilters
 }
 
 export type Origin = 'all' | 'bank' | 'manual' | 'import' | 'new'

@@ -1,4 +1,5 @@
 import { applyFilters } from './aggregate'
+import { fineCount } from './fineFilter'
 import { shownDate } from './payday'
 import { DEFAULT_FILTERS, NEW_DAYS, shiftDays, type Filters } from './period'
 import { KINDS, type Category, type ISODate, type Movement } from './types'
@@ -34,20 +35,27 @@ export function dayLabel(date: ISODate, now: ISODate): string {
   return `${w[0].toUpperCase()}${w.slice(1)} ${d} ${MONTHS[m - 1]}${date.slice(0, 4) === now.slice(0, 4) ? '' : ` ${y}`}`
 }
 
-/** La misma búsqueda sin ningún otro filtro: todo el historial. */
+/** La misma búsqueda en todo el historial. Con filtros finos solo se quita el periodo: lo demás se ha elegido a propósito. */
 export function searchEverywhere(filters: Filters): Filters {
-  return { ...DEFAULT_FILTERS, kinds: KINDS, period: { preset: 'all' }, search: filters.search }
+  if (fineCount(filters.fine)) return { ...filters, period: { preset: 'all' } }
+  return { ...DEFAULT_FILTERS, accountIds: [], origin: 'all', kinds: KINDS, period: { preset: 'all' }, search: filters.search }
 }
 
-/** Cuántos movimientos más encontraría la búsqueda si no hubiera periodo ni otros filtros. */
+/** Cuántos movimientos más encontraría `searchEverywhere`. */
 export function foundElsewhere(movements: Movement[], filters: Filters, categories: Category[], shown: number, now: ISODate): number {
-  if (!filters.search.trim()) return 0
+  if (!filters.search.trim() && !fineCount(filters.fine)) return 0
   return applyFilters(movements, searchEverywhere(filters), categories, now).length - shown
 }
 
 /** Cuántos filtros hay puestos además del periodo y la búsqueda, que ya se ven en la barra. */
 export function activeFilterCount(f: Filters, kinds = true): number {
-  return (kinds && f.kinds.length < KINDS.length ? 1 : 0) + f.categoryIds.length + (f.accountIds?.length ?? 0) + (f.origin && f.origin !== 'all' ? 1 : 0)
+  return (
+    fineCount(f.fine) +
+    (kinds && f.kinds.length < KINDS.length ? 1 : 0) +
+    f.categoryIds.length +
+    (f.accountIds?.length ?? 0) +
+    (f.origin && f.origin !== 'all' ? 1 : 0)
+  )
 }
 
 const FIRST_LOAD = 3_600_000

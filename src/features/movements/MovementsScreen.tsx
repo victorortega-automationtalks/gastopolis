@@ -8,6 +8,7 @@ import { deleteMovements, recategorize, restoreMovements } from '../../data/repo
 import { withAlpha } from '../../lib/color'
 import { totals } from '../../model/aggregate'
 import { fmtDate, fmtMonth, savingsPhrase } from '../../model/format'
+import { fineCount } from '../../model/fineFilter'
 import { dayLabel, foundElsewhere, freshIds, groupByDay, searchEverywhere, type ListItem } from '../../model/movementList'
 import { today } from '../../model/period'
 import type { Account, Movement } from '../../model/types'
@@ -31,6 +32,8 @@ export function MovementsScreen() {
   const categories = useCategories()
   const filters = useUI((s) => s.filters)
   const setFilters = useUI((s) => s.setFilters)
+  const resetFilters = useUI((s) => s.resetFilters)
+  const fine = fineCount(filters.fine) > 0
   const focus = useUI((s) => s.focus)
   const navigate = useUI((s) => s.navigate)
   const compact = useCompact()
@@ -170,12 +173,17 @@ export function MovementsScreen() {
           {elsewhere > 0 ? (
             <>
               <p className="text-ink-muted">
-                Aquí no hay nada con «{filters.search.trim()}», pero {elsewhere === 1 ? 'hay 1 movimiento' : `hay ${elsewhere} movimientos`} en el resto de tu
-                historial.
+                Aquí no hay nada {fine ? 'con esos filtros' : `con «${filters.search.trim()}»`}, pero{' '}
+                {elsewhere === 1 ? 'hay 1 movimiento' : `hay ${elsewhere} movimientos`} en el resto de tu historial.
               </p>
               <Button variant="primary" onClick={() => setFilters(searchEverywhere(filters))}>
                 <Search size={15} /> {elsewhere === 1 ? 'Verlo' : `Ver los ${elsewhere}`}
               </Button>
+            </>
+          ) : fine ? (
+            <>
+              <p className="text-ink-muted">Ningún movimiento de tu historial cumple todos los filtros a la vez.</p>
+              <Button onClick={resetFilters}>Quitar los filtros</Button>
             </>
           ) : filters.search.trim() ? (
             <>
@@ -241,7 +249,7 @@ function QuickChips({ fresh }: { fresh: number }) {
     <div className="flex flex-wrap gap-2">
       {showFresh &&
         chip(<Sparkles size={13} className="text-accent-2" />, `${fresh} ${fresh === 1 ? 'nuevo' : 'nuevos'} del banco`, () =>
-          setFilters({ origin: 'new', period: { preset: 'all' } }),
+          setFilters({ origin: 'new', fine: undefined, period: { preset: 'all' } }),
         )}
       {unclassified > 0 && chip(<ListChecks size={13} className="text-accent-2" />, `${unclassified} sin clasificar`, () => navigate('clasificar'))}
     </div>

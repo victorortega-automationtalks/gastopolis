@@ -1,4 +1,5 @@
 import { normalizeKey } from '../lib/text'
+import { fineMatcher, searchMatcher } from './fineFilter'
 import { inPeriod, NEW_DAYS, NO_ACCOUNT, resolvePeriod, type Filters } from './period'
 import type { Category, ISODate, Kind, Movement } from './types'
 
@@ -26,8 +27,10 @@ export function applyFilters(movements: Movement[], filters: Filters, categories
   const range = resolvePeriod(filters.period, now, fiscalYearStart)
   const kinds = new Set(filters.kinds)
   const cats = filters.categoryIds.length ? descendantIds(filters.categoryIds, categories) : null
-  const q = normalizeKey(filters.search)
-  const catName = q ? new Map(categories.map((c) => [c.id, normalizeKey(c.name)])) : null
+  const without = filters.fine?.notCategoryIds?.length ? descendantIds(filters.fine.notCategoryIds, categories) : null
+  const catName = filters.search.trim() ? new Map(categories.map((c) => [c.id, normalizeKey(c.name)])) : null
+  const found = searchMatcher(filters.search, (id) => catName?.get(id))
+  const fine = fineMatcher(filters.fine, movements)
   const accounts = filters.accountIds?.length ? new Set(filters.accountIds) : null
   const origin = filters.origin ?? 'all'
   const fresh = Date.parse(now) - NEW_DAYS * 86_400_000
@@ -42,9 +45,11 @@ export function applyFilters(movements: Movement[], filters: Filters, categories
       kinds.has(m.kind) &&
       inPeriod(m.date, range) &&
       (!cats || cats.has(m.categoryId)) &&
+      !without?.has(m.categoryId) &&
       (!accounts || accounts.has(m.accountId ?? NO_ACCOUNT)) &&
       fromOrigin(m) &&
-      (!q || m.conceptKey.includes(q) || catName!.get(m.categoryId)?.includes(q) || (m.notes && normalizeKey(m.notes).includes(q))),
+      (!fine || fine(m)) &&
+      (!found || found(m)),
   )
 }
 

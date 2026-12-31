@@ -1,8 +1,10 @@
 import clsx from 'clsx'
 import { Menu, Plus, Search, Upload, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { useAccounts, useCategoryMap, useUnclassifiedCount } from '../data/hooks'
+import { useAccounts, useCategoryMap, useSettings, useUnclassifiedCount } from '../data/hooks'
 import { KIND_LABEL_PLURAL } from '../model/defaults'
+import { fineChips } from '../model/fineFilter'
+import { fmtMoney } from '../model/format'
 import { NO_ACCOUNT } from '../model/period'
 import { KINDS } from '../model/types'
 import { useUI, type Route } from '../store/ui'
@@ -105,7 +107,7 @@ function SearchBox() {
   return (
     <div className="relative min-w-0 flex-1 sm:max-w-64">
       <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-faint" />
-      <input value={search} onChange={(e) => setFilters({ search: e.target.value })} placeholder="Buscar concepto, categoría…" className="field h-9 pl-9" />
+      <input value={search} onChange={(e) => setFilters({ search: e.target.value })} placeholder="Buscar concepto, importe…" className="field h-9 pl-9" />
       {search && (
         <button
           onClick={() => setFilters({ search: '' })}
@@ -123,10 +125,11 @@ const ORIGIN_LABEL = { bank: 'Del banco', manual: 'A mano', import: 'Importados'
 
 /** Los filtros puestos, a la vista y con su ✕: lo que esconde movimientos nunca puede quedar escondido. */
 function ActiveFilterChips({ scene }: { scene?: boolean }) {
-  const { categoryIds, origin, kinds, accountIds = [] } = useUI((s) => s.filters)
+  const { categoryIds, origin, kinds, accountIds = [], fine } = useUI((s) => s.filters)
   const setFilters = useUI((s) => s.setFilters)
   const catMap = useCategoryMap()
   const accounts = useAccounts()
+  const { currency, locale } = useSettings()
   const chips: { key: string; label: string; clear: () => void; narrow?: boolean }[] = []
   // En pantallas anchas el tipo ya se ve en su selector.
   if (!scene && kinds.length < KINDS.length)
@@ -140,21 +143,27 @@ function ActiveFilterChips({ scene }: { scene?: boolean }) {
     })
   for (const id of categoryIds)
     chips.push({ key: id, label: catMap.get(id)?.name ?? 'Categoría', clear: () => setFilters({ categoryIds: categoryIds.filter((x) => x !== id) }) })
+  const fineOn = fineChips(
+    fine,
+    (n) => fmtMoney(n, { currency, locale }),
+    (id) => catMap.get(id)?.name ?? 'categoría',
+  )
+  for (const c of fineOn) chips.push({ key: c.key, label: c.label, clear: () => setFilters({ fine: { ...fine, ...c.clear } }) })
   if (!chips.length) return null
   return (
-    <div className="flex flex-wrap items-center gap-1.5 max-sm:basis-full">
+    <div className="flex min-w-0 items-center gap-1.5 max-sm:-mx-4 max-sm:basis-[calc(100%+2rem)] max-sm:overflow-x-auto max-sm:px-4 sm:flex-wrap">
       {chips.map((c) => (
         <button
           key={c.key}
           onClick={c.clear}
           className={clsx(
-            'flex items-center gap-1.5 rounded-full border border-accent-2/40 bg-accent-2/10 px-2.5 py-1 text-xs hover:border-accent-2',
+            'flex max-w-full shrink-0 items-center gap-1.5 rounded-full border border-accent-2/40 bg-accent-2/10 px-2.5 py-1 text-xs hover:border-accent-2',
             c.narrow && 'lg:hidden',
           )}
           aria-label={`Quitar filtro ${c.label}`}
         >
-          {c.label}
-          <X size={12} />
+          <span className="truncate">{c.label}</span>
+          <X size={12} className="shrink-0" />
         </button>
       ))}
     </div>

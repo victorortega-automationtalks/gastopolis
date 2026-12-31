@@ -137,7 +137,7 @@ function LeakCard({ leak: l, status, money }: { leak: Leak; status?: LeakStatus;
     toast('Duplicado borrado', 'info', { label: 'Deshacer', run: () => void restoreMovements([m]) })
   }
   const review = () => {
-    setFilters({ categoryIds: l.categoryIds ?? [], search: '', period: { preset: 'last3' } })
+    setFilters({ categoryIds: l.categoryIds ?? [], search: '', fine: undefined, period: { preset: 'last3' } })
     navigate('movimientos')
   }
 
