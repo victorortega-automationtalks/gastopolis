@@ -203,6 +203,8 @@ export interface Settings {
   paydayShift?: boolean
   /** Cada cuántas horas se sincronizan los bancos solos (PSD2 permite hasta 4 lecturas al día sin ti delante). */
   bankSyncHours?: number
+  /** Ya se separaron los colores que se repetían entre categorías (hasta la 0.26 solo había 8 tonos). */
+  colorsSpread?: boolean
 }
 
 /** Escenario guardado del Laboratorio: palancas y supuestos con nombre. */

@@ -1,4 +1,4 @@
-import { paletteColor } from '../lib/color'
+import { nextColor, spreadColors } from '../lib/color'
 import { newId } from '../lib/id'
 import { normalizeKey } from '../lib/text'
 import { bankTextOf } from '../model/concept'
@@ -52,7 +52,6 @@ export async function applyImport(plan: ImportPlan): Promise<ImportResult> {
     const existing = await db.categories.toArray()
     const byIdentity = new Map(existing.map((c) => [categoryIdentity(c.kind, c.name), c]))
     let order = existing.reduce((max, c) => Math.max(max, c.order), -1) + 1
-    let colorIndex = existing.length
     const created: Category[] = []
     const sourceToCategory = new Map<string, Category>()
 
@@ -66,7 +65,7 @@ export async function applyImport(plan: ImportPlan): Promise<ImportResult> {
           name: pc.name,
           kind: pc.kind,
           parentId: null,
-          color: paletteColor(colorIndex++),
+          color: nextColor([...existing, ...created].filter((c) => c.kind === pc.kind).map((c) => c.color)),
           icon: guessIcon(pc.name, pc.kind),
           order: order++,
         }
@@ -230,11 +229,20 @@ export async function createCategory(input: { name: string; kind: Kind; parentId
     name: input.name.trim(),
     kind: input.kind,
     parentId: input.parentId ?? null,
-    color: input.color ?? paletteColor(all.length),
+    color: input.color ?? nextColor(all.filter((c) => c.kind === input.kind).map((c) => c.color)),
     icon: input.icon ?? guessIcon(input.name, input.kind),
     order: all.reduce((max, c) => Math.max(max, c.order), -1) + 1,
   })
   return id
+}
+
+/** Una sola vez por base de datos (y al restaurar una copia antigua): separa los colores que se repetían entre categorías. */
+export async function refreshCategoryColors(): Promise<void> {
+  await db.transaction('rw', db.categories, db.settings, async () => {
+    if ((await getSettings()).colorsSpread) return
+    for (const { id, color } of spreadColors(await db.categories.toArray())) await db.categories.update(id, { color })
+    await saveSettings({ colorsSpread: true })
+  })
 }
 
 /** Pone (o quita, con undefined) el presupuesto mensual de varias categorías a la vez. */
@@ -529,6 +537,7 @@ export async function restoreBackup(b: Backup): Promise<void> {
       await db.settings.put({ ...DEFAULT_SETTINGS, ...b.settings, id: 'settings' })
     },
   )
+  await refreshCategoryColors()
 }
 
 function clearAll() {

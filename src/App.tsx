@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from 'react'
 import { useSettings } from './data/hooks'
+import { refreshCategoryColors } from './data/repo'
 import { CategoriesScreen } from './features/categories/CategoriesScreen'
 import { ImportWizard } from './features/import/ImportWizard'
 import { MovementForm } from './features/movements/MovementForm'
@@ -140,6 +141,7 @@ function Screen({ route }: { route: Route }) {
 export default function App() {
   useTheme()
   useBankAutoSync()
+  useEffect(() => void refreshCategoryColors(), [])
   const route = useUI((s) => s.route)
   return (
     <>

@@ -38,6 +38,7 @@ import {
   recategorize,
   removeSample,
   resetAll,
+  refreshCategoryColors,
   restoreBackup,
   restoreMovements,
   saveBankSecret,
@@ -261,6 +262,26 @@ describe('categorías', () => {
     await db.categories.add({ id: 'c', name: 'C', kind: 'income', parentId: null, color: '#fff', icon: 'X', order: 2 })
     await expect(updateCategory(a, { parentId: 'b' })).rejects.toThrow(/ciclo/)
     await expect(updateCategory('b', { parentId: 'c' })).rejects.toThrow(/tipo/)
+  })
+})
+
+describe('colores de las categorías', () => {
+  it('separa los repetidos una sola vez, también al restaurar una copia antigua, y las nuevas no repiten', async () => {
+    const ids = await Promise.all(['Uno C', 'Dos C'].map((name) => createCategory({ name, kind: 'expense', color: '#3987e5' })))
+    const colors = async () => (await db.categories.bulkGet(ids)).map((c) => c!.color)
+    await db.settings.clear()
+    const old = await exportBackup()
+    await refreshCategoryColors()
+    const fixed = await colors()
+    expect(new Set(fixed).size).toBe(2)
+    // Lo que elijas después se respeta aunque repita.
+    await Promise.all(ids.map((id) => db.categories.update(id, { color: '#3987e5' })))
+    await refreshCategoryColors()
+    expect(new Set(await colors()).size).toBe(1)
+    await restoreBackup(validateBackup(JSON.parse(JSON.stringify(old))))
+    expect(await colors()).toEqual(fixed)
+    const used = (await db.categories.where('kind').equals('expense').toArray()).map((c) => c.color)
+    expect(used).not.toContain((await db.categories.get(await createCategory({ name: 'Tres C', kind: 'expense' })))!.color)
   })
 })
 
