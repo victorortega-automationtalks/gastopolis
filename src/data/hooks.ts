@@ -5,6 +5,7 @@ import { applyFilters } from '../model/aggregate'
 import { DEFAULT_SETTINGS } from '../model/defaults'
 import { bookMovements } from '../model/payday'
 import { today } from '../model/period'
+import { isPending } from '../model/classify'
 import type { Account, Category, ClassifiedEntry, Goal, LeakDecision, Movement, Rule, Scenario, Settings } from '../model/types'
 import { useUI } from '../store/ui'
 import { queries } from './queries'
@@ -132,7 +133,7 @@ export function useFilteredMovements(): { all: Movement[]; filtered: Movement[];
   return { all: movements, filtered, loading }
 }
 
-/** Cuántos movimientos siguen sin clasificar (en «Sin clasificar» u «Otros ingresos»): el número del Clasificador. */
+/** Cuántos movimientos siguen sin clasificar (en «Sin clasificar» u «Otros ingresos»): lo mismo que enseña Clasificar. */
 export function useUnclassifiedCount(): number {
   const { movements } = useRawMovements()
   const categories = useCategories()
@@ -140,7 +141,7 @@ export function useUnclassifiedCount(): number {
     const reserve = new Set(reserveCategoryIds(categories))
     if (!reserve.size) return 0
     let n = 0
-    for (const m of movements) if (reserve.has(m.categoryId)) n++
+    for (const m of movements) if (isPending(m, reserve)) n++
     return n
   }, [movements, categories])
 }

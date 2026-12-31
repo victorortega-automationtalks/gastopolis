@@ -34,15 +34,18 @@ export interface ConceptGroup {
   rule?: Pick<Rule, 'matchType' | 'pattern'>
 }
 
+/** ¿Falta por clasificar? Lo de 0 € (comprobaciones de tarjeta) no cuenta: no hay gasto ni ingreso que clasificar. */
+export const isPending = (m: Pick<Movement, 'categoryId' | 'amount'>, reserve: Set<string>) => reserve.has(m.categoryId) && m.amount !== 0
+
 /** Lo que sigue en las categorías de reserva, agrupado y ordenado por cuántos movimientos arregla cada grupo. */
 export function pendingGroups(movements: Mv[], reserveIds: string[]): ConceptGroup[] {
   const reserve = new Set(reserveIds)
   const groups = new Map<string, ConceptGroup & { counts: Map<string, number> }>()
   for (const m of movements) {
-    if (!reserve.has(m.categoryId) || !m.amount) continue
+    if (!isPending(m, reserve)) continue
     const kind = m.amount < 0 ? 'expense' : 'income'
-    const key = groupKey(m.concept)
-    if (!key) continue
+    // Un concepto sin letras («?», solo números) no identifica a un comercio, pero también hay que poder clasificarlo.
+    const key = groupKey(m.concept) || m.concept.trim() || '?'
     const k = `${kind}|${key}`
     const g = groups.get(k) ?? {
       key,
