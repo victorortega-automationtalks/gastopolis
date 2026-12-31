@@ -18,6 +18,7 @@ import {
   reconcile,
   toDrafts,
   type Categorizer,
+  categorize,
 } from './sync'
 
 const DAY = 86_400_000
@@ -194,6 +195,37 @@ describe('sincronización: del banco a movimientos', () => {
     const [a, b] = reconcile(drafts, { id: 'bbva' }, history, [], categorizer(history), 0).added
     expect(a.categoryId).toBe('sin')
     expect(b).toMatchObject({ categoryId: 'super', notes: 'Cuota del club', bankText: 'COMPRA TARJ. 5402XXXXXXXX1234 ZURBA UNO 1202' })
+  })
+
+  it('Bizum: lo que dice el concepto gana a la categoría genérica del historial, pero no a una regla', () => {
+    const cats = [...categories, { ...cat('bz', 'expense'), name: 'Bizum enviados' }, cat('gasolina', 'expense')]
+    const history = [
+      {
+        date: '2026-01-01',
+        tags: [],
+        source: 'bank' as const,
+        createdAt: 0,
+        id: 'h',
+        concept: 'PAGO BIZUM - gasolina',
+        conceptKey: 'pago bizum - gasolina',
+        amount: -5,
+        kind: 'expense' as const,
+        categoryId: 'bz',
+      },
+    ]
+    const auto = {
+      ctx: { selfTokens: [], payroll: new Set<string>(), work: new Set<string>() },
+      ids: new Map([
+        ['fuel', 'gasolina'],
+        ['bizumOut', 'bz'],
+      ]),
+    }
+    const base = { ...categorizer(history), categories: cats, auto }
+    const of = (concept: string, c = base) => categorize({ date: '2026-01-02', externalId: 'x', concept, amount: -9 }, c).id
+    expect(of('PAGO BIZUM - gasolina')).toBe('gasolina')
+    expect(of('PAGO BIZUM - jeje')).toBe('bz')
+    const rule = { id: 'r', name: 'r', matchType: 'contains' as const, pattern: 'bizum', enabled: true, priority: 0, set: { categoryId: 'bz' } }
+    expect(of('PAGO BIZUM - gasolina', { ...base, rules: compileRules([rule], cats) })).toBe('bz')
   })
 
   it('lo que tu historial deja «sin clasificar» lo resuelve la clasificación automática; lo que elegiste tú, no', () => {

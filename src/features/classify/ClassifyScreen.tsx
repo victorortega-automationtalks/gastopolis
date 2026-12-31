@@ -13,6 +13,7 @@ import type { Category, ClassifiedEntry, Movement } from '../../model/types'
 import { useUI } from '../../store/ui'
 import { Button, Card, Segmented } from '../../ui/components/primitives'
 import { useWidth } from '../../ui/useWidth'
+import { BizumCard } from './BizumCard'
 import { ClassifyHistory } from './History'
 import { Row } from './Row'
 import { useClassify } from './store'
@@ -319,6 +320,8 @@ function Classify({ movements, categories }: { movements: Movement[]; categories
               )}
             </Card>
           )}
+
+          <BizumCard movements={movements} categories={categories} />
 
           {left > 0 ? (
             <label className="flex cursor-pointer items-center gap-2 px-1 text-sm text-ink-muted">

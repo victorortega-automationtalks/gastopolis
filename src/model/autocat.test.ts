@@ -40,6 +40,38 @@ describe('clasificación automática', () => {
     expect(name('INGRESO BIZUM - cena', 25)).toBe('Bizum recibidos')
   })
 
+  it('Bizum: entiende cómo escribe la gente', () => {
+    for (const [concept, category] of [
+      ['PAGO BIZUM - comidaaa', 'Restaurantes y bares'],
+      ['PAGO BIZUM - Bocata', 'Restaurantes y bares'],
+      ['PAGO BIZUM - Terapia mayo', 'Salud'],
+      ['PAGO BIZUM - tribbu', 'Transporte'],
+      ['PAGO BIZUM - ssd', 'Tecnología'],
+      ['PAGO BIZUM - silla wallapop', 'Compras online'],
+      ['PAGO BIZUM - LOTERIA navidad', 'Apuestas y juego'],
+      ['PAGO BIZUM - feliz dia', 'Bizum enviados'],
+      ['PAGO BIZUM - deudas', 'Bizum enviados'],
+      ['PAGO BIZUM - bizum', 'Bizum enviados'],
+    ])
+      expect(name(concept, -10), concept).toBe(category)
+  })
+
+  it('un envío que dice a quién va: a ti es un traspaso; a otro, lo que ponga el concepto', () => {
+    const ctx = { ...autoContext([]), selfTokens: ['ana', 'garcia', 'lopez'] }
+    expect(name('Pago LUIS - CUOTA MAYO To Ana Garcia', -70, ctx)).toBe('Traspasos entre mis cuentas')
+    expect(name('Ana Garcia Lopez ahorro mes To Ana G', -70, ctx)).toBe('Traspasos entre mis cuentas')
+    expect(name('Luis Gil propinas To Luis G', -7, ctx)).toBe('Restaurantes y bares')
+    expect(name('Ana Garcia Lopez cena To Luis G', -7, ctx)).toBe('Restaurantes y bares')
+    expect(name('Pago cuota To Maria Garcia', -7, ctx)).toBeUndefined()
+    expect(name('To LUIS GIL', -7, ctx)).toBeUndefined()
+  })
+
+  it('reutiliza una categoría tuya más amplia en vez de crear otra', () => {
+    const cats = [{ id: 'o', name: 'Ocio y fiesta', kind: 'expense' as const }]
+    expect(findCategory(classify({ concept: 'PAGO BIZUM - cine', amount: -8 })!, cats)).toBe('o')
+    expect(findCategory(classify({ concept: 'PAGO BIZUM - cena', amount: -8 })!, cats)).toBeUndefined()
+  })
+
   it('ingresos: Hacienda, intereses, ventas y quién te paga', () => {
     expect(name('Declaracion I.R.P.F 25mod:100', 500)).toBe('Devolución de Hacienda')
     expect(name('Intereses Cta.', 3.2)).toBe('Intereses y rendimientos')

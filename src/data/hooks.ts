@@ -111,6 +111,12 @@ export function useClassified(): ClassifiedEntry[] {
   return useLiveQuery(queries.classifiedNewestFirst, []) ?? EMPTY_H
 }
 
+/** Movimientos que se han dejado en «Bizum enviados» a propósito (undefined mientras carga). */
+export function useBizumKept(bizumId?: string): Set<string> | undefined {
+  const history = useLiveQuery(queries.classifiedNewestFirst, [])
+  return useMemo(() => history && new Set(history.filter((e) => e.categoryId === bizumId).flatMap((e) => e.items.map((x) => x.id))), [history, bizumId])
+}
+
 /** La credencial de Enable Banking (undefined si no hay; null mientras carga). */
 export function useBankSecret() {
   return useLiveQuery(async () => (await queries.bankSecret()) ?? undefined, [], null)
