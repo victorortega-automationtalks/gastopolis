@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { Pencil, Plus, Target, Trash2 } from 'lucide-react'
+import { Merge, Pencil, Plus, Split, Target, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useCategories, useMovements, useRules, useSettings } from '../../data/hooks'
 import { createCategory, deleteCategory, setCategoryKind, updateCategory } from '../../data/repo'
@@ -18,7 +18,9 @@ import { Button, Card, Field, Modal, Money, Segmented } from '../../ui/component
 import { CategoryIcon } from '../../ui/icons'
 import { CATEGORY_ICONS } from '../../ui/iconRegistry'
 import { BudgetSuggestionsDialog } from './BudgetSuggestions'
+import { MergeDialog } from './MergeDialog'
 import { RulesPanel } from './RulesPanel'
+import { SplitDialog } from './SplitDialog'
 import { categoryLabel, flattenTree } from './tree'
 
 function CategoriesList() {
@@ -31,12 +33,14 @@ function CategoriesList() {
   // Agrupar, cambiar de tipo y borrar quedan a mano pero escondidos: lo normal es renombrar y poner presupuesto.
   const [editing, setEditing] = useState(false)
   const [suggesting, setSuggesting] = useState(false)
+  const [dialog, setDialog] = useState<'merge' | 'split' | null>(null)
 
   const stats = useMemo(() => categoryStats(movements, categories), [movements, categories])
 
   const suggestions = useMemo(() => suggestBudgets(movements, categories, dataAsOf(movements, today()).asOf), [movements, categories])
 
   const ofKind = useMemo(() => flattenTree(categories.filter((c) => c.kind === kind)), [categories, kind])
+  const canSplit = ofKind.some(({ category: c }) => (stats.own.get(c.id)?.count ?? 0) > 1)
   const counts = useMemo(() => Object.fromEntries(KINDS.map((k) => [k, categories.filter((c) => c.kind === k).length])) as Record<Kind, number>, [categories])
 
   const add = async () => {
@@ -68,14 +72,6 @@ function CategoriesList() {
             ),
           }))}
         />
-        <Button size="sm" variant={editing ? 'primary' : 'ghost'} onClick={() => setEditing(!editing)} title="Agrupar, cambiar de tipo o borrar categorías">
-          <Pencil size={14} /> {editing ? 'Listo' : 'Organizar'}
-        </Button>
-        {kind === 'expense' && suggestions.length > 0 && !editing && (
-          <Button size="sm" onClick={() => setSuggesting(true)} title="Presupuestos según lo que gastas en un mes normal">
-            <Target size={14} /> Sugerir presupuestos
-          </Button>
-        )}
         <form
           className="ml-auto flex w-full gap-2 sm:w-auto"
           onSubmit={(e) => {
@@ -93,6 +89,23 @@ function CategoriesList() {
             <Plus size={15} /> Añadir
           </Button>
         </form>
+      </div>
+
+      <div className="-mt-1 flex flex-wrap items-center gap-2">
+        <Button size="sm" disabled={ofKind.length < 2} onClick={() => setDialog('merge')} title="Juntar varias categorías en una, con todos sus movimientos">
+          <Merge size={14} /> Fusionar
+        </Button>
+        <Button size="sm" disabled={!canSplit} onClick={() => setDialog('split')} title="Sacar una categoría nueva de otra, eligiendo qué movimientos pasan">
+          <Split size={14} /> Dividir
+        </Button>
+        <Button size="sm" variant={editing ? 'primary' : 'ghost'} onClick={() => setEditing(!editing)} title="Agrupar, cambiar de tipo o borrar categorías">
+          <Pencil size={14} /> {editing ? 'Listo' : 'Organizar'}
+        </Button>
+        {kind === 'expense' && suggestions.length > 0 && !editing && (
+          <Button size="sm" variant="ghost" onClick={() => setSuggesting(true)} title="Presupuestos según lo que gastas en un mes normal">
+            <Target size={14} /> Sugerir presupuestos
+          </Button>
+        )}
       </div>
 
       {kind === 'transfer' && (
@@ -121,6 +134,8 @@ function CategoriesList() {
       </Card>
 
       {suggesting && <BudgetSuggestionsDialog suggestions={suggestions} onClose={() => setSuggesting(false)} />}
+      {dialog === 'merge' && <MergeDialog kind={kind} stats={stats.own} onClose={() => setDialog(null)} />}
+      {dialog === 'split' && <SplitDialog kind={kind} stats={stats.own} onClose={() => setDialog(null)} />}
       {deleting && (
         <DeleteDialog
           category={deleting}
@@ -130,7 +145,7 @@ function CategoriesList() {
           onConfirm={(target) =>
             run(async () => {
               await deleteCategory(deleting.id, target)
-              toast(target ? `«${deleting.name}» fusionada` : `«${deleting.name}» borrada`)
+              toast(`«${deleting.name}» borrada${target ? ': sus movimientos han pasado a la otra' : ''}`)
               setDeleting(null)
             })
           }
@@ -337,7 +352,7 @@ function DeleteDialog({
             Cancelar
           </Button>
           <Button variant="danger" disabled={count > 0 && !target} onClick={() => onConfirm(count > 0 ? target : null)}>
-            {count > 0 ? 'Fusionar y borrar' : 'Borrar'}
+            {count > 0 ? 'Pasarlos y borrar' : 'Borrar'}
           </Button>
         </>
       }

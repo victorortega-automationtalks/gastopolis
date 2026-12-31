@@ -31,6 +31,7 @@ import {
   exportBackup,
   getSettings,
   loadSample,
+  mergeCategories,
   moveAccount,
   moveRule,
   recategorize,
@@ -41,8 +42,11 @@ import {
   saveBankSecret,
   saveScenario,
   setAccountBalance,
+  setBudgets,
   setCategoryKind,
   setNote,
+  splitCategory,
+  undoCategoryChange,
   undoClassified,
   undoImport,
   updateCategory,
@@ -121,6 +125,111 @@ describe('categorías', () => {
     const moved = await db.movements.where('categoryId').equals(trabajo.id).toArray()
     expect(moved).toHaveLength(3)
     expect(moved.every((m) => m.amount > 0)).toBe(true)
+  })
+
+  /** Todo lo que puede cambiar al fusionar o dividir. */
+  const everything = async () => {
+    const by = <T extends { id: string }>(xs: T[]) => xs.sort((a, b) => a.id.localeCompare(b.id))
+    return [
+      by(await db.categories.toArray()),
+      by(await db.movements.toArray()),
+      by(await db.rules.toArray()),
+      by(await db.goals.toArray()),
+      by(await db.scenarios.toArray()),
+      by(await db.classified.toArray()),
+    ]
+  }
+
+  it('fusionar junta los movimientos sin tocar importes, y se lleva reglas, subcategorías, escenarios e historial', async () => {
+    const [a, b] = await Promise.all(['Bares F', 'Cafés F'].map((name) => createCategory({ name, kind: 'expense' })))
+    const sub = await createCategory({ name: 'Té F', kind: 'expense', parentId: b })
+    await setBudgets([
+      { id: a, budget: 100 },
+      { id: b, budget: 20 },
+    ])
+    const m1 = await addMovement({ date: '2026-10-01', amount: 5, concept: 'Zurba', categoryId: a })
+    const m2 = await addMovement({ date: '2026-10-02', amount: 2, concept: 'Quelo', categoryId: a })
+    const [entry] = await classifyMany([{ name: 'Quelo', ids: [m2], categoryId: b, rule: { matchType: 'contains', pattern: 'quelo' } }])
+    await saveScenario({ name: 'Menos', levers: [{ id: 'l', type: 'cut', categoryId: b, pct: 0.3 }], assumptions: DEFAULT_ASSUMPTIONS })
+    const before = await everything()
+
+    const change = await mergeCategories([a, b], a, { name: 'Bares y cafés F' })
+    expect(await db.categories.get(b)).toBeUndefined()
+    expect(await db.categories.get(a)).toMatchObject({ name: 'Bares y cafés F', budgetMonthly: 120 })
+    expect((await db.categories.get(sub))!.parentId).toBe(a)
+    expect((await db.movements.bulkGet([m1, m2])).map((m) => [m!.categoryId, m!.amount])).toEqual([
+      [a, -5],
+      [a, -2],
+    ])
+    expect((await db.rules.toArray()).find((r) => r.pattern === 'quelo')!.set.categoryId).toBe(a)
+    expect((await db.scenarios.toArray()).at(-1)!.levers[0]).toMatchObject({ categoryId: a })
+    expect(await db.classified.get(entry)).toMatchObject({ categoryId: a, categoryName: 'Bares y cafés F' })
+
+    await undoCategoryChange(change)
+    expect(await everything()).toEqual(before)
+  })
+
+  it('fusionar no mezcla tipos y pide al menos dos', async () => {
+    const e = await createCategory({ name: 'Gasto F', kind: 'expense' })
+    const i = await createCategory({ name: 'Ingreso F', kind: 'income' })
+    await expect(mergeCategories([e, i], e)).rejects.toThrow(/mismo tipo/)
+    await expect(mergeCategories([e], e)).rejects.toThrow(/al menos dos/)
+  })
+
+  it('dividir saca a una nueva solo lo elegido, con sus reglas y su objetivo, y se puede deshacer', async () => {
+    const foreign = await createCategory({ name: 'Ajena D', kind: 'transfer' })
+    const a = await createCategory({ name: 'Ahorro D', kind: 'transfer' })
+    await createCategory({ name: 'Detrás D', kind: 'transfer' })
+    const ids = []
+    for (const [concept, amount] of [
+      ['Zurba', -10],
+      ['Zurba', -20],
+      ['Quelo', -30],
+    ] as const)
+      ids.push(await addMovement({ date: '2026-10-01', amount, concept, categoryId: a }))
+    await createRule({ matchType: 'contains', pattern: 'zurba', categoryId: a })
+    await createRule({ matchType: 'contains', pattern: 'quelo', categoryId: a })
+    const goal = await createGoal({ name: 'Casa D', icon: 'House', color: '#fff', target: 1000, initial: 0, startDate: '2026-01-01', linkedCategoryIds: [a] })
+    const other = await addMovement({ date: '2026-10-01', amount: -1, concept: 'Ajeno', categoryId: foreign })
+    const before = await everything()
+
+    await expect(splitCategory(a, [ids[0]], ' ahorro d ')).rejects.toThrow(/Ya tienes/)
+    await expect(splitCategory(a, [other], 'Nueva D')).rejects.toThrow(/Elige/)
+    const change = await splitCategory(a, [ids[0], ids[1], other], 'Nueva D')
+    const id = change.created!
+    expect((await db.movements.bulkGet([...ids, other])).map((m) => m!.categoryId === id)).toEqual([true, true, false, false])
+    expect((await db.movements.bulkGet(ids)).map((m) => m!.amount)).toEqual([-10, -20, -30])
+    const rules = await db.rules.toArray()
+    expect(['zurba', 'quelo'].map((p) => rules.find((r) => r.pattern === p)!.set.categoryId)).toEqual([id, a])
+    expect((await db.goals.get(goal))!.linkedCategoryIds).toEqual([a, id])
+    const names = (await queries.categoriesInOrder()).map((c) => c.name)
+    expect(names.slice(names.indexOf('Ahorro D'))).toEqual(['Ahorro D', 'Nueva D', 'Detrás D'])
+
+    await undoCategoryChange(change)
+    expect(await everything()).toEqual(before)
+  })
+
+  it('deshacer respeta lo que se haya cambiado después', async () => {
+    const a = await createCategory({ name: 'Origen R', kind: 'expense' })
+    const z = await createCategory({ name: 'Otra R', kind: 'expense' })
+    const [m1, m2] = [
+      await addMovement({ date: '2026-10-01', amount: 5, concept: 'Uno', categoryId: a }),
+      await addMovement({ date: '2026-10-01', amount: 6, concept: 'Dos', categoryId: a }),
+    ]
+    const change = await splitCategory(a, [m1], 'Nueva R')
+    await recategorize([m1], z)
+    await recategorize([m2], change.created!)
+    await undoCategoryChange(change)
+    expect((await db.movements.bulkGet([m1, m2])).map((m) => m!.categoryId)).toEqual([z, change.created])
+    expect(await db.categories.get(change.created!)).toBeDefined()
+  })
+
+  it('al borrar pasando los movimientos a otra, las reglas no se quedan huérfanas', async () => {
+    const [a, b] = await Promise.all(['Vieja B', 'Destino B'].map((name) => createCategory({ name, kind: 'expense' })))
+    await addMovement({ date: '2026-10-01', amount: 5, concept: 'Zurba', categoryId: a })
+    const rule = await createRule({ matchType: 'contains', pattern: 'zurba', categoryId: a })
+    await deleteCategory(a, b)
+    expect((await db.rules.get(rule))!.set.categoryId).toBe(b)
   })
 
   it('impide ciclos y padres de otro tipo', async () => {

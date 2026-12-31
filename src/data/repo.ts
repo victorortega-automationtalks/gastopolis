@@ -4,6 +4,8 @@ import { normalizeKey } from '../lib/text'
 import { bankTextOf } from '../model/concept'
 import { signFor } from '../model/aggregate'
 import { findCategory, type AutoCategory } from '../model/autocat'
+import { goalsAfterMerge, mergedBudget, parentsAfterMerge, rulesAfterSplit } from '../model/categoryOps'
+import type { Lever } from '../model/lab'
 import { REFUND_CATEGORY } from '../model/refunds'
 import { DEFAULT_SETTINGS, guessIcon } from '../model/defaults'
 import { previewRules } from '../model/rules'
@@ -273,9 +275,139 @@ export async function setCategoryKind(id: string, kind: Kind): Promise<void> {
   })
 }
 
-/** Borra una categoría pasando sus movimientos a otra (fusión). Las hijas suben un nivel. */
+const CATEGORY_TABLES = [db.categories, db.movements, db.rules, db.goals, db.scenarios, db.classified]
+
+/** Cómo estaba todo antes de fusionar o dividir, para poder deshacerlo. */
+export interface CategoryChange {
+  /** Dónde están ahora los movimientos que han cambiado de categoría… */
+  to: string
+  /** … y dónde estaban. */
+  moved: { id: string; categoryId: string }[]
+  categories: Category[]
+  rules: Rule[]
+  goals: Goal[]
+  scenarios: Scenario[]
+  classified: ClassifiedEntry[]
+  /** La categoría que se ha creado al dividir. */
+  created?: string
+}
+
+/** Lo que apuntaba a unas categorías que desaparecen (reglas, objetivos, escenarios, historial) pasa a `into`. Devuelve lo que había. */
+async function moveReferences(gone: Set<string>, into: Category): Promise<Pick<CategoryChange, 'rules' | 'goals' | 'scenarios' | 'classified'>> {
+  const rules = (await db.rules.toArray()).filter((r) => r.set.categoryId && gone.has(r.set.categoryId))
+  await db.rules.bulkPut(rules.map((r) => ({ ...r, set: { ...r.set, categoryId: into.id } })))
+
+  const allGoals = await db.goals.toArray()
+  const nextGoals = goalsAfterMerge(allGoals, gone, into.kind === 'transfer' ? into.id : null)
+  await db.goals.bulkPut(nextGoals)
+  const goals = allGoals.filter((g) => nextGoals.some((n) => n.id === g.id))
+
+  const uses = (l: Lever) => (l.type === 'cut' || l.type === 'cap') && gone.has(l.categoryId)
+  const scenarios = (await db.scenarios.toArray()).filter((s) => s.levers.some(uses))
+  await db.scenarios.bulkPut(
+    scenarios.map((s) => ({
+      ...s,
+      // Solo se recorta en gastos: si pasa a otro tipo, la palanca ya no tiene sentido.
+      levers: into.kind === 'expense' ? s.levers.map((l) => (uses(l) ? ({ ...l, categoryId: into.id } as Lever) : l)) : s.levers.filter((l) => !uses(l)),
+    })),
+  )
+
+  const classified = (await db.classified.toArray()).filter((e) => gone.has(e.categoryId) || e.items.some((x) => gone.has(x.categoryId)))
+  await db.classified.bulkPut(
+    classified.map((e) => ({
+      ...e,
+      ...(gone.has(e.categoryId) ? { categoryId: into.id, categoryName: into.name } : {}),
+      items: e.items.map((x) => (gone.has(x.categoryId) ? { ...x, categoryId: into.id, kind: into.kind } : x)),
+    })),
+  )
+  return { rules, goals, scenarios, classified }
+}
+
+/**
+ * Junta varias categorías del mismo tipo en `into`, con todos sus movimientos, reglas y subcategorías. `patch` permite
+ * cambiarle el nombre de paso. Devuelve lo necesario para `undoCategoryChange`.
+ */
+export async function mergeCategories(from: string[], into: string, patch: { name?: string } = {}): Promise<CategoryChange> {
+  return db.transaction('rw', CATEGORY_TABLES, async () => {
+    const all = await db.categories.toArray()
+    const keep = all.find((c) => c.id === into)
+    const gone = new Set(from.filter((id) => id !== into))
+    const out = all.filter((c) => gone.has(c.id))
+    if (!keep || !out.length || out.length !== gone.size) throw new Error('Elige al menos dos categorías')
+    if (out.some((c) => c.kind !== keep.kind)) throw new Error('Solo se pueden fusionar categorías del mismo tipo')
+
+    const parents = parentsAfterMerge(all, gone, into)
+    const next: Category = { ...keep, name: patch.name?.trim() || keep.name, budgetMonthly: mergedBudget(keep, out) }
+    if (parents.has(into)) next.parentId = parents.get(into)!
+    const ms = await db.movements
+      .where('categoryId')
+      .anyOf([...gone])
+      .toArray()
+    await db.movements.bulkPut(ms.map((m) => ({ ...m, categoryId: into })))
+    const refs = await moveReferences(gone, next)
+    await db.categories.bulkDelete([...gone])
+    await db.categories.bulkPut([next, ...all.filter((c) => c.id !== into && parents.has(c.id)).map((c) => ({ ...c, parentId: parents.get(c.id)! }))])
+    return {
+      to: into,
+      moved: ms.map((m) => ({ id: m.id, categoryId: m.categoryId })),
+      categories: all.filter((c) => c.id === into || gone.has(c.id) || parents.has(c.id)),
+      ...refs,
+    }
+  })
+}
+
+/**
+ * Saca unos movimientos de una categoría a otra nueva, que queda justo detrás. Se llevan las reglas que solo eran suyas;
+ * si la categoría alimentaba un objetivo, las dos lo siguen haciendo (la cifra del objetivo no cambia).
+ */
+export async function splitCategory(id: string, movementIds: string[], name: string): Promise<CategoryChange> {
+  return db.transaction('rw', CATEGORY_TABLES, async () => {
+    const all = await db.categories.toArray()
+    const cat = all.find((c) => c.id === id)
+    if (!cat) throw new Error('Categoría inexistente')
+    if (!name.trim()) throw new Error('Falta el nombre de la nueva')
+    if (all.some((c) => categoryIdentity(c.kind, c.name) === categoryIdentity(cat.kind, name))) throw new Error(`Ya tienes una categoría «${name.trim()}»`)
+    const wanted = new Set(movementIds)
+    const own = await db.movements.where('categoryId').equals(id).toArray()
+    const moved = own.filter((m) => wanted.has(m.id))
+    if (!moved.length) throw new Error('Elige qué movimientos pasan a la nueva')
+
+    const created = await createCategory({ name, kind: cat.kind, parentId: cat.parentId })
+    const after = Math.min(...all.map((c) => c.order).filter((o) => o > cat.order))
+    if (Number.isFinite(after)) await db.categories.update(created, { order: (cat.order + after) / 2 })
+    await db.movements.bulkPut(moved.map((m) => ({ ...m, categoryId: created })))
+
+    const rules = rulesAfterSplit(
+      await db.rules.toArray(),
+      id,
+      moved,
+      own.filter((m) => !wanted.has(m.id)),
+    )
+    await db.rules.bulkPut(rules.map((r) => ({ ...r, set: { ...r.set, categoryId: created } })))
+    const goals = (await db.goals.toArray()).filter((g) => g.linkedCategoryIds.includes(id))
+    await db.goals.bulkPut(goals.map((g) => ({ ...g, linkedCategoryIds: [...g.linkedCategoryIds, created] })))
+    return { to: created, created, moved: moved.map((m) => ({ id: m.id, categoryId: id })), categories: [], rules, goals, scenarios: [], classified: [] }
+  })
+}
+
+/** Deshace una fusión o una división. Los movimientos que se hayan cambiado después a otra categoría se quedan donde están. */
+export async function undoCategoryChange(c: CategoryChange): Promise<void> {
+  await db.transaction('rw', CATEGORY_TABLES, async () => {
+    const was = new Map(c.moved.map((m) => [m.id, m.categoryId]))
+    const ms = (await db.movements.bulkGet([...was.keys()])).filter((m): m is Movement => !!m && m.categoryId === c.to)
+    await db.categories.bulkPut(c.categories)
+    await db.movements.bulkPut(ms.map((m) => ({ ...m, categoryId: was.get(m.id)! })))
+    await db.rules.bulkPut(c.rules)
+    await db.goals.bulkPut(c.goals)
+    await db.scenarios.bulkPut(c.scenarios)
+    await db.classified.bulkPut(c.classified)
+    if (c.created && !(await db.movements.where('categoryId').equals(c.created).count())) await db.categories.delete(c.created)
+  })
+}
+
+/** Borra una categoría pasando a otra sus movimientos (con su signo) y sus reglas. Las hijas suben un nivel. */
 export async function deleteCategory(id: string, reassignTo: string | null): Promise<void> {
-  await db.transaction('rw', db.categories, db.movements, async () => {
+  await db.transaction('rw', CATEGORY_TABLES, async () => {
     const cat = await db.categories.get(id)
     if (!cat) return
     const count = await db.movements.where('categoryId').equals(id).count()
@@ -291,6 +423,7 @@ export async function deleteCategory(id: string, reassignTo: string | null): Pro
           if (m.kind !== target.kind) m.amount = signFor(target.kind, m.amount)
           m.kind = target.kind
         })
+      await moveReferences(new Set([id]), target)
     }
     await db.categories.where('parentId').equals(id).modify({ parentId: cat.parentId })
     await db.categories.delete(id)
