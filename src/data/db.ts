@@ -1,5 +1,18 @@
 import Dexie, { type EntityTable } from 'dexie'
-import type { Account, BankSecret, Category, Goal, ImportBatch, LeakDecision, Merchant, Movement, Rule, Scenario, Settings } from '../model/types'
+import type {
+  Account,
+  BankSecret,
+  Category,
+  ClassifiedEntry,
+  Goal,
+  ImportBatch,
+  LeakDecision,
+  Merchant,
+  Movement,
+  Rule,
+  Scenario,
+  Settings,
+} from '../model/types'
 
 export class GastopolisDB extends Dexie {
   movements!: EntityTable<Movement, 'id'>
@@ -13,6 +26,7 @@ export class GastopolisDB extends Dexie {
   scenarios!: EntityTable<Scenario, 'id'>
   accounts!: EntityTable<Account, 'id'>
   secrets!: EntityTable<BankSecret, 'id'>
+  classified!: EntityTable<ClassifiedEntry, 'id'>
 
   constructor(name = 'gastopolis') {
     super(name)
@@ -31,6 +45,8 @@ export class GastopolisDB extends Dexie {
     this.version(3).stores({ scenarios: 'id, createdAt' })
     // v4: cuentas (efectivo, bancos…) y la credencial de Enable Banking, aparte para que no viaje en las copias.
     this.version(4).stores({ accounts: 'id, order', secrets: 'id' })
+    // v5: historial de Clasificar.
+    this.version(5).stores({ classified: 'id, at' })
   }
 }
 

@@ -15,8 +15,11 @@ import {
   applyRulesToExisting,
   assignAccount,
   bankFallbacks,
+  changeClassified,
   classifyMany,
+  classifyRefunds,
   createAccount,
+  createCategory,
   createGoal,
   createRule,
   createStarterCategories,
@@ -39,7 +42,8 @@ import {
   saveScenario,
   setAccountBalance,
   setCategoryKind,
-  undoClassify,
+  setNote,
+  undoClassified,
   undoImport,
   updateCategory,
   validateBackup,
@@ -247,6 +251,23 @@ describe('objetivos y fugas en el repositorio', () => {
     expect(validateBackup(old).decisions).toEqual([])
   })
 
+  it('el historial de Clasificar viaja en la copia, se puede deshacer al restaurar y se borra con todo', async () => {
+    const [a, b] = await Promise.all(['Antes H', 'Después H'].map((name) => createCategory({ name, kind: 'expense' })))
+    const id = await addMovement({ date: '2026-10-01', amount: 5, concept: 'Zurba', categoryId: a })
+    const [entry] = await classifyMany([{ name: 'Zurba', ids: [id], categoryId: b }])
+    const backup = await exportBackup()
+    await resetAll()
+    expect(await db.classified.count()).toBe(0)
+    await restoreBackup(validateBackup(JSON.parse(JSON.stringify(backup))))
+    expect(await undoClassified([entry])).toBe(1)
+    expect((await db.movements.get(id))!.categoryId).toBe(a)
+    // Copias antiguas, sin historial, también valen.
+    const { classified: _omit, ...old } = backup
+    void _omit
+    await restoreBackup(validateBackup(JSON.parse(JSON.stringify(old))))
+    expect(await db.classified.count()).toBe(0)
+  })
+
   it('los escenarios del Laboratorio se guardan, viajan en la copia y se borran', async () => {
     const id = await saveScenario({ name: 'Menos ocio', levers: [{ id: 'l', type: 'cut', categoryId: 'ocio', pct: 0.3 }], assumptions: DEFAULT_ASSUMPTIONS })
     await saveScenario({ id, name: 'Menos ocio (30 %)', levers: [], assumptions: DEFAULT_ASSUMPTIONS })
@@ -421,21 +442,65 @@ describe('cuentas y banco', () => {
     const rules = await db.rules.count()
     const rule = { matchType: 'contains' as const, pattern: 'zeta' }
     const made = await classifyMany([
-      { ids: ids.slice(0, 2), categoryId: c2.id, rule },
-      { ids: ids.slice(2), auto: { key: 'x', name: 'Categoría inventada', kind: 'expense' }, rule },
+      { name: 'Zeta', ids: ids.slice(0, 2), categoryId: c2.id, rule },
+      { name: 'Eta', ids: ids.slice(2), auto: { key: 'x', name: 'Categoría inventada', kind: 'expense' }, rule },
     ])
-    expect(made.map((r) => !!r.ruleId)).toEqual([true, false])
-    expect(made.flatMap((r) => r.before)).toEqual(before)
+    const log = await queries.classifiedNewestFirst()
+    expect(log.map((e) => [e.id, e.name, !!e.ruleId, e.items.length])).toEqual([
+      [made[0], 'Zeta', true, 2],
+      [made[1], 'Eta', false, ids.length - 2],
+    ])
     expect(await db.rules.count()).toBe(rules + 1)
     const nueva = (await db.categories.toArray()).find((c) => c.name === 'Categoría inventada')!
     expect((await db.movements.bulkGet(ids)).map((m) => m!.categoryId)).toEqual([c2.id, c2.id, nueva.id])
-    await undoClassify(
-      made.flatMap((r) => r.before),
-      made.map((r) => r.ruleId),
-    )
-    expect(await db.movements.bulkGet(ids)).toEqual(before)
+
+    // Cambiar una decisión se lleva también su regla.
+    await changeClassified(made[0], nueva.id)
+    expect((await db.movements.get(ids[0]))!.categoryId).toBe(nueva.id)
+    expect((await db.rules.get(log[0].ruleId!))!.set.categoryId).toBe(nueva.id)
+
+    // Deshacer respeta lo escrito después (una nota) y lo que se haya cambiado a mano.
+    await setNote([ids[0]], 'La de siempre')
+    await recategorize([ids[1]], c2.id)
+    expect(await undoClassified(made)).toBe(ids.length - 1)
+    expect(await db.movements.bulkGet(ids)).toEqual([{ ...before[0], notes: 'La de siempre' }, { ...before[1], categoryId: c2.id }, ...before.slice(2)])
     expect(await db.rules.count()).toBe(rules)
+    expect(await db.classified.count()).toBe(0)
     await deleteMovements(ids)
+  })
+
+  it('si la categoría de antes ya no existe, deshacer lo deja sin clasificar', async () => {
+    const [a, b] = await Promise.all(['Antes', 'Después'].map((name) => createCategory({ name, kind: 'expense' })))
+    const id = await addMovement({ date: '2026-10-01', amount: 5, concept: 'Café', categoryId: a })
+    const [entry] = await classifyMany([{ name: 'Café', ids: [id], categoryId: b }])
+    await db.categories.delete(a)
+    await undoClassified([entry])
+    const m = (await db.movements.get(id))!
+    expect([(await db.categories.get(m.categoryId))!.name, m.kind, m.amount]).toEqual(['Sin clasificar', 'expense', -5])
+  })
+
+  it('las compras devueltas también se apuntan y se deshacen con su signo', async () => {
+    const [g, i] = await Promise.all([createCategory({ name: 'Ropa Z', kind: 'expense' }), createCategory({ name: 'Otros Z', kind: 'income' })])
+    const out = await addMovement({ date: '2026-10-01', amount: 30, concept: 'Zeta', categoryId: g })
+    const back = await addMovement({ date: '2026-10-05', amount: 30, concept: 'Zeta', categoryId: i })
+    const before = await db.movements.bulkGet([out, back])
+    const id = await classifyRefunds([[out, back]], '1 compra devuelta')
+    expect((await db.movements.bulkGet([out, back])).map((m) => [m!.kind, m!.amount])).toEqual([
+      ['transfer', -30],
+      ['transfer', 30],
+    ])
+    expect(await undoClassified([id])).toBe(2)
+    expect(await db.movements.bulkGet([out, back])).toEqual(before)
+  })
+
+  it('una nota no pierde el texto original del banco, y quitarla lo devuelve', async () => {
+    const cat = await createCategory({ name: 'Zeta', kind: 'expense' })
+    const id = await addMovement({ date: '2026-10-01', amount: 5, concept: 'Zurba', categoryId: cat })
+    await db.movements.update(id, { source: 'bank', notes: 'COMPRA TARJ. 1234XXXXXXXX9876 ZURBA' })
+    await setNote([id], ' Regalo ')
+    expect(await db.movements.get(id)).toMatchObject({ notes: 'Regalo', bankText: 'COMPRA TARJ. 1234XXXXXXXX9876 ZURBA' })
+    await setNote([id], '')
+    expect((await db.movements.get(id))!.notes).toBe('COMPRA TARJ. 1234XXXXXXXX9876 ZURBA')
   })
 
   it('quitar una cuenta conserva sus movimientos (sin cuenta) o los borra, según se pida', async () => {

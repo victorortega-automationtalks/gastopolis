@@ -102,7 +102,8 @@ export type Popular = Record<ConceptGroup['kind'], string[]>
 /**
  * Tus categorías, de más a menos populares. Cuenta comercios distintos, no movimientos: cada fila de Clasificar es un
  * comercio nuevo, y así un traspaso que se repite cada semana no va por delante de los restaurantes. Bizum queda fuera:
- * lo que se paga a una persona no dice nada de una tienda.
+ * lo que se paga a una persona no dice nada de una tienda. Los traspasos, detrás de todo lo que usas: cada persona a la
+ * que mandas dinero parecería un comercio distinto y ganarían siempre.
  */
 export function popularCategories(movements: Mv[], categories: Pick<Category, 'id' | 'kind'>[], reserveIds: string[]): Popular {
   const reserve = new Set(reserveIds)
@@ -121,7 +122,8 @@ export function popularCategories(movements: Mv[], categories: Pick<Category, 'i
     categories
       .filter((c) => !reserve.has(c.id) && (c.kind === kind || c.kind === 'transfer'))
       .map((c) => ({ c, shops: score[kind].get(c.id)?.shops.size ?? 0, n: score[kind].get(c.id)?.n ?? 0 }))
-      .sort((a, b) => b.shops - a.shops || b.n - a.n || Number(a.c.kind === 'transfer') - Number(b.c.kind === 'transfer'))
+      // Primero las usadas; dentro de ellas, los traspasos al final.
+      .sort((a, b) => Number(!a.n) - Number(!b.n) || Number(a.c.kind === 'transfer') - Number(b.c.kind === 'transfer') || b.shops - a.shops || b.n - a.n)
       .map(({ c }) => c.id)
   return { expense: rank('expense'), income: rank('income') }
 }

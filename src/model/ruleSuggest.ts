@@ -16,27 +16,54 @@ const LEADING = new Set(
 )
 /** Primeras palabras demasiado genéricas para ir solas: se añade la siguiente («hotel at» no, «consulta psicologia» sí). */
 const VAGUE = new Set(
-  'real hotel hostal consulta viajes clinica clin farmacia restaurante bar cafeteria taberna tienda tiendas super supermercado gasolinera estacion banco dinero gasto interno interna trans traspaso'.split(
-    ' ',
-  ),
+  (
+    'real hotel hostal consulta viajes clinica clin farmacia restaurante bar cafeteria taberna tienda tiendas super supermercado gasolinera estacion banco dinero gasto interno interna trans traspaso ' +
+    'cafe meson bodega cerveceria pizzeria panaderia pasteleria heladeria churreria carniceria fruteria bazar kiosko kiosco estanco libreria ferreteria peluqueria barberia alimentacion supermercados autoservicio ' +
+    'area areas servicio servicios parking aparcamiento peaje autopista taller talleres auto autos moto motos centro comercial mercado plaza calle avenida gran casa hermanos grupo nuevo nueva punto puerta parque ' +
+    'hospital colegio universidad academia gimnasio club asociacion ayuntamiento comunidad sala teatro cine cines premium plan online digital global international internacional shop store san santa sociedad ' +
+    'madrid barcelona valencia sevilla zaragoza malaga murcia palma bilbao alicante cordoba valladolid vigo gijon coruna granada vitoria oviedo santander toledo salamanca burgos espana spain'
+  ).split(' '),
 )
+/** Pasarelas de pago: quien cobra viene detrás («Paypal *tienda», «Sumup *bar pepe»). */
+const GATEWAYS = new Set('paypal sumup zettle izettle stripe square sq mollie payu paddle'.split(' '))
+/** «PayPal Europe S.à r.l.» es la propia pasarela, no una tienda. */
+const GATEWAY_SELF = new Set(['europe', 'payment', 'payments'])
 /** Bizum ya lo resuelve la clasificación automática por su concepto; una regla «bizum» lo metería todo en un saco. */
 const SKIP = /\bbizum\b/
 
+/** ¿Es una marca del catálogo? Entonces basta su nombre, aunque sea corto. */
+const brands = new Map<string, boolean>()
+function isBrand(word: string): boolean {
+  let b = brands.get(word)
+  if (b === undefined) brands.set(word, (b = !!classify({ concept: word, amount: -1 })))
+  return b
+}
+
 /**
- * El texto de la regla para un concepto: la primera palabra que identifica al comercio (4 letras o más, sin números)
- * o, si es genérica, esa y la siguiente. Siempre un trozo literal del concepto, para que «contiene» lo encuentre.
+ * El texto de la regla para un concepto: la primera palabra que identifica al comercio (sin números) o, si es genérica
+ * o tan corta que saldría dentro de otras («rino» en «marino»), esa y la siguiente. Siempre un trozo literal del
+ * concepto, para que «contiene» lo encuentre.
  */
 export function rulePattern(concept: string): string | undefined {
   const key = normalizeKey(concept)
   if (SKIP.test(key)) return undefined
-  const tokens = [...key.matchAll(/[a-z0-9ñ]+/g)].filter((t) => !/\d/.test(t[0]) && !LEADING.has(t[0]))
-  const first = tokens[0]
-  if (!first || first[0].length < 3) return undefined
-  const second = tokens[1]
-  if (first[0].length >= 4 && !VAGUE.has(first[0])) return first[0]
-  if (!second) return first[0].length >= 4 ? first[0] : undefined
-  return key.slice(first.index, second.index! + second[0].length)
+  let gateway: string | undefined
+  const tokens: { w: string; i: number }[] = []
+  for (const t of key.matchAll(/[a-z0-9ñ]+/g)) {
+    const w = t[0]
+    if (!tokens.length && !gateway && GATEWAYS.has(w)) gateway = w
+    else if (gateway && !tokens.length && GATEWAY_SELF.has(w)) return gateway
+    // Con una pasarela, el nombre del vendedor puede llevar números («tienda99»).
+    else if (!LEADING.has(w) && (!/\d/.test(w) || (gateway && /[a-z]{4}/.test(w)))) tokens.push({ w, i: t.index })
+  }
+  const [first, ...rest] = tokens
+  if (!first) return gateway
+  const second = rest.find((t) => t.w.length >= 3)
+  const both = second && key.slice(first.i, second.i + second.w.length)
+  if (first.w.length < 3) return both
+  if (first.w.length > 4 && !VAGUE.has(first.w)) return first.w
+  if (first.w.length === 4 && !VAGUE.has(first.w) && isBrand(first.w)) return first.w
+  return both ?? (first.w.length >= 4 ? first.w : undefined)
 }
 
 export interface RuleSuggestion {

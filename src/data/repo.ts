@@ -1,6 +1,7 @@
 import { paletteColor } from '../lib/color'
 import { newId } from '../lib/id'
 import { normalizeKey } from '../lib/text'
+import { bankTextOf } from '../model/concept'
 import { signFor } from '../model/aggregate'
 import { findCategory, type AutoCategory } from '../model/autocat'
 import { REFUND_CATEGORY } from '../model/refunds'
@@ -13,6 +14,7 @@ import type {
   BankLink,
   BankSecret,
   Category,
+  ClassifiedEntry,
   Goal,
   GoalContribution,
   Kind,
@@ -310,7 +312,7 @@ export async function exportBackup(): Promise<Backup> {
     db.scenarios.toArray(),
   ])
   // La credencial de Enable Banking no viaja en las copias: se vuelve a cargar el .pem en el otro equipo.
-  const accounts = await db.accounts.toArray()
+  const [accounts, classified] = await Promise.all([db.accounts.toArray(), db.classified.toArray()])
   return {
     app: 'gastopolis',
     version: 1,
@@ -325,6 +327,7 @@ export async function exportBackup(): Promise<Backup> {
     decisions,
     scenarios,
     accounts,
+    classified,
   }
 }
 
@@ -343,7 +346,7 @@ export function validateBackup(data: unknown): Backup {
 export async function restoreBackup(b: Backup): Promise<void> {
   await db.transaction(
     'rw',
-    [db.categories, db.movements, db.merchants, db.rules, db.goals, db.batches, db.decisions, db.scenarios, db.accounts, db.settings],
+    [db.categories, db.movements, db.merchants, db.rules, db.goals, db.batches, db.decisions, db.scenarios, db.accounts, db.classified, db.settings],
     async () => {
       await clearAll()
       await db.categories.bulkAdd(b.categories)
@@ -355,18 +358,25 @@ export async function restoreBackup(b: Backup): Promise<void> {
       await db.decisions.bulkAdd(b.decisions ?? [])
       await db.scenarios.bulkAdd(b.scenarios ?? [])
       await db.accounts.bulkAdd(b.accounts ?? [])
+      await db.classified.bulkAdd(b.classified ?? [])
       await db.settings.put({ ...DEFAULT_SETTINGS, ...b.settings, id: 'settings' })
     },
   )
 }
 
 function clearAll() {
-  return Promise.all([db.categories, db.movements, db.merchants, db.rules, db.goals, db.batches, db.decisions, db.scenarios, db.accounts].map((t) => t.clear()))
+  return Promise.all(
+    [db.categories, db.movements, db.merchants, db.rules, db.goals, db.batches, db.decisions, db.scenarios, db.accounts, db.classified].map((t) => t.clear()),
+  )
 }
 
 /** Borra todos los datos (los ajustes se conservan). */
 export async function resetAll(): Promise<void> {
-  await db.transaction('rw', [db.categories, db.movements, db.merchants, db.rules, db.goals, db.batches, db.decisions, db.scenarios, db.accounts], clearAll)
+  await db.transaction(
+    'rw',
+    [db.categories, db.movements, db.merchants, db.rules, db.goals, db.batches, db.decisions, db.scenarios, db.accounts, db.classified],
+    clearAll,
+  )
 }
 
 /** Añade datos de ejemplo a lo que haya (normalmente, nada). */
@@ -635,6 +645,8 @@ export async function ensureAutoCategory(auto: AutoCategory): Promise<string> {
 }
 
 export interface ClassifyItem {
+  /** Cómo se llama en el historial. */
+  name: string
   ids: string[]
   /** La categoría elegida, o la que hay que crear. */
   categoryId?: string
@@ -643,36 +655,101 @@ export interface ClassifyItem {
   rule?: Pick<Rule, 'matchType' | 'pattern'>
 }
 
-/** Lo que hace falta para deshacer una clasificación: cómo estaban los movimientos y la regla que se creó. */
-export interface Classified {
-  before: Movement[]
-  ruleId?: string
+/** Decisiones que se guardan en el historial de Clasificar. */
+const HISTORY_MAX = 1000
+
+async function logClassified(entries: ClassifiedEntry[]): Promise<void> {
+  await db.classified.bulkAdd(entries)
+  const extra = (await db.classified.count()) - HISTORY_MAX
+  if (extra > 0) await db.classified.bulkDelete(await db.classified.orderBy('at').limit(extra).primaryKeys())
 }
 
-/** Clasifica varios grupos de una vez, todo o nada. Devuelve lo necesario para deshacer cada uno. */
-export async function classifyMany(items: ClassifyItem[]): Promise<Classified[]> {
-  return db.transaction('rw', db.movements, db.categories, db.rules, async () => {
-    const out: Classified[] = []
+const wasIn = (ms: (Movement | undefined)[]): ClassifiedEntry['items'] =>
+  ms.filter((m): m is Movement => !!m).map((m) => ({ id: m.id, categoryId: m.categoryId, kind: m.kind }))
+
+/** Clasifica varios grupos de una vez, todo o nada, y lo apunta en el historial. Devuelve el id de cada decisión. */
+export async function classifyMany(items: ClassifyItem[]): Promise<string[]> {
+  return db.transaction('rw', db.movements, db.categories, db.rules, db.classified, async () => {
+    const out: ClassifiedEntry[] = []
     const same = (r: Pick<Rule, 'matchType' | 'pattern'>) => `${r.matchType}|${r.pattern.trim().toLowerCase()}`
     const known = new Set((await db.rules.toArray()).map(same))
+    const at = Date.now()
     for (const it of items) {
       const categoryId = it.categoryId ?? (it.auto && (await ensureAutoCategory(it.auto)))
-      if (!categoryId) throw new Error('Falta la categoría')
-      const before = (await db.movements.bulkGet(it.ids)).filter((m): m is Movement => !!m)
-      await recategorize(it.ids, categoryId)
+      const cat = categoryId && (await db.categories.get(categoryId))
+      if (!cat) throw new Error('Falta la categoría')
+      const before = wasIn(await db.movements.bulkGet(it.ids))
+      await recategorize(it.ids, cat.id)
       const isNew = !!it.rule && !known.has(same(it.rule))
       if (isNew) known.add(same(it.rule!))
-      out.push({ before, ruleId: isNew ? await createRule({ ...it.rule!, categoryId }) : undefined })
+      const ruleId = isNew ? await createRule({ ...it.rule!, categoryId: cat.id }) : undefined
+      // Un instante distinto para cada una: el historial respeta el orden en que estaban.
+      out.push({ id: newId(), at: at - out.length / 1000, name: it.name, categoryId: cat.id, categoryName: cat.name, items: before, ruleId })
     }
-    return out
+    await logClassified(out)
+    return out.map((e) => e.id)
   })
 }
 
-/** Deshace una clasificación: los movimientos vuelven como estaban y se quitan las reglas que creó. */
-export async function undoClassify(before: Movement[], ruleIds: (string | undefined)[]): Promise<void> {
-  await db.transaction('rw', db.movements, db.rules, async () => {
-    await restoreMovements(before)
-    await db.rules.bulkDelete(ruleIds.filter((id): id is string => !!id))
+/** Los movimientos de una decisión que siguen como se dejaron: lo que hayas cambiado después no se toca. */
+async function untouched(e: ClassifiedEntry): Promise<Movement[]> {
+  return (await db.movements.bulkGet(e.items.map((x) => x.id))).filter((m): m is Movement => !!m && m.categoryId === e.categoryId)
+}
+
+/**
+ * Deshace decisiones del historial: los movimientos vuelven a la categoría que tenían (solo la categoría: una nota
+ * escrita después se queda) y se quita la regla que se creó. Devuelve cuántos movimientos han vuelto.
+ */
+export async function undoClassified(ids: string[]): Promise<number> {
+  return db.transaction('rw', db.movements, db.categories, db.rules, db.classified, async () => {
+    let n = 0
+    for (const e of (await db.classified.bulkGet(ids)).filter((x): x is ClassifiedEntry => !!x)) {
+      const was = new Map(e.items.map((x) => [x.id, x]))
+      const live = new Set((await db.categories.toArray()).map((c) => c.id))
+      const back: Movement[] = []
+      for (const m of await untouched(e)) {
+        const { categoryId, kind } = was.get(m.id)!
+        // Si la categoría de antes ya no existe, a «Sin clasificar».
+        const id = live.has(categoryId)
+          ? categoryId
+          : await (m.amount < 0 ? ensureCategory(...BANK_CATEGORIES.expense) : ensureCategory(...BANK_CATEGORIES.income))
+        const k = live.has(categoryId) ? kind : m.amount < 0 ? 'expense' : 'income'
+        back.push({ ...m, categoryId: id, kind: k, amount: m.kind === k ? m.amount : signFor(k, m.amount) })
+      }
+      await db.movements.bulkPut(back)
+      n += back.length
+      const rule = e.ruleId && (await db.rules.get(e.ruleId))
+      if (rule && rule.set.categoryId === e.categoryId) await db.rules.delete(rule.id)
+      await db.classified.delete(e.id)
+    }
+    return n
+  })
+}
+
+/** Cambia de categoría una decisión del historial, con su regla. */
+export async function changeClassified(id: string, categoryId: string): Promise<void> {
+  await db.transaction('rw', db.movements, db.categories, db.rules, db.classified, async () => {
+    const [e, cat] = await Promise.all([db.classified.get(id), db.categories.get(categoryId)])
+    if (!e || !cat) throw new Error('Ya no existe')
+    const ids = (await untouched(e)).map((m) => m.id)
+    await recategorize(ids, cat.id)
+    const rule = e.ruleId && (await db.rules.get(e.ruleId))
+    if (rule && rule.set.categoryId === e.categoryId) await db.rules.update(rule.id, { set: { ...rule.set, categoryId: cat.id } })
+    await db.classified.update(id, { categoryId: cat.id, categoryName: cat.name })
+  })
+}
+
+/** Pone la misma nota a varios movimientos (vacía, la quita). El texto original del banco no se pierde. */
+export async function setNote(ids: string[], note: string): Promise<void> {
+  await db.transaction('rw', db.movements, async () => {
+    const text = note.trim()
+    const ms = (await db.movements.bulkGet(ids)).filter((m): m is Movement => !!m)
+    await db.movements.bulkPut(
+      ms.map((m) => {
+        const bank = bankTextOf(m)
+        return { ...m, notes: text || bank, bankText: text ? bank : undefined }
+      }),
+    )
   })
 }
 
@@ -688,6 +765,19 @@ export async function markRefunds(pairs: [string, string][]): Promise<number> {
     await db.movements.bulkPut(ms.map((m) => ({ ...m, categoryId, kind: 'transfer' as const })))
   })
   return pairs.length
+}
+
+/** Lo mismo desde Clasificar: además, se apunta en el historial. */
+export async function classifyRefunds(pairs: [string, string][], name: string): Promise<string> {
+  return db.transaction('rw', db.movements, db.categories, db.classified, async () => {
+    const before = wasIn(await db.movements.bulkGet(pairs.flat()))
+    await markRefunds(pairs)
+    const id = newId()
+    await logClassified([
+      { id, at: Date.now(), name, categoryId: await ensureCategory(REFUND_CATEGORY, 'transfer'), categoryName: REFUND_CATEGORY, items: before },
+    ])
+    return id
+  })
 }
 
 export const BANK_CATEGORIES = {

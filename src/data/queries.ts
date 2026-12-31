@@ -14,5 +14,6 @@ export const queries = {
   decisions: () => db.decisions.toArray(),
   scenarios: () => db.scenarios.orderBy('createdAt').toArray(),
   accountsInOrder: () => db.accounts.orderBy('order').toArray(),
+  classifiedNewestFirst: () => db.classified.orderBy('at').reverse().toArray(),
   bankSecret: () => db.secrets.get('enablebanking'),
 }

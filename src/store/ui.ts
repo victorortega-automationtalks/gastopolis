@@ -65,6 +65,9 @@ interface UIState {
   editMovement: (id: string | null, opts?: { date?: string }) => void
   toast: (text: string, tone?: Toast['tone'], action?: Toast['action']) => void
   dismissToast: (id: number) => void
+  /** Movimiento que se enseña en su sitio de la lista, desde dónde se vino y los filtros que había. */
+  focus: { id: string; from: Route; before: Filters; filters: Filters } | null
+  showMovement: (id: string) => void
   /** Palanca que otra pantalla manda al Laboratorio (p. ej., «Simular» una suscripción desde Fugas). */
   labSeed: Lever | null
   seedLab: (lever: Lever) => void
@@ -72,6 +75,9 @@ interface UIState {
 }
 
 let toastSeq = 0
+
+/** Al dejar de enseñar un movimiento, los filtros vuelven a ser los de antes (si no se han tocado mientras). */
+const unfocus = (s: Pick<UIState, 'focus' | 'filters'>) => (s.focus ? { focus: null, filters: s.filters === s.focus.filters ? s.focus.before : s.filters } : {})
 
 export const useUI = create<UIState>((set, get) => ({
   route: routeFromHash(),
@@ -82,7 +88,7 @@ export const useUI = create<UIState>((set, get) => ({
   toasts: [],
   navigate: (route) => {
     if (location.hash !== `#/${route}`) location.hash = `/${route}`
-    set({ route })
+    set((s) => ({ route, ...(route === 'movimientos' ? {} : unfocus(s)) }))
   },
   setFilters: (patch) => set({ filters: { ...get().filters, ...patch } }),
   // Con todo el periodo: volver al mes en curso dejaría la pantalla igual de vacía si este mes no hay nada.
@@ -95,6 +101,13 @@ export const useUI = create<UIState>((set, get) => ({
     setTimeout(() => get().dismissToast(id), action ? 7000 : 3500)
   },
   dismissToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
+  focus: null,
+  showMovement: (id) => {
+    const { route: from, filters: before } = get()
+    const filters: Filters = { ...DEFAULT_FILTERS, period: { preset: 'all' } }
+    set({ focus: { id, from, before, filters }, filters })
+    get().navigate('movimientos')
+  },
   labSeed: null,
   seedLab: (labSeed) => {
     set({ labSeed })
@@ -104,5 +117,5 @@ export const useUI = create<UIState>((set, get) => ({
 }))
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('hashchange', () => useUI.setState({ route: routeFromHash() }))
+  window.addEventListener('hashchange', () => useUI.setState((s) => ({ route: routeFromHash(), ...(routeFromHash() === 'movimientos' ? {} : unfocus(s)) })))
 }

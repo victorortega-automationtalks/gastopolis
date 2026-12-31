@@ -18,6 +18,10 @@ describe('clasificación automática', () => {
     expect(name('Myinvestor Fondo, Trf.Periodica: 5', -300)).toBe('Ahorro e inversión')
     expect(name('Revolut**1234* Dublin', -200)).toBe('Traspasos entre mis cuentas')
     expect(name('Traspaso Desde Hucha Principal', 100)).toBe('Traspasos entre mis cuentas')
+    // «ES» delante es una estación de servicio; en medio o en otra palabra, no.
+    expect(name('Es Zurbalejos 0000', -40)).toBe('Gasolina')
+    expect(name('Zurba Es Quelo', -40)).toBeUndefined()
+    expect(name('Espacio Zurba', -40)).toBeUndefined()
     // «bp» entero, no dentro de otra palabra.
     expect(name('BPM Musica Online', -10)).not.toBe('Gasolina')
     expect(name('Concepto raro', -10)).toBeUndefined()

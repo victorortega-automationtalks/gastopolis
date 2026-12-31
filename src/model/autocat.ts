@@ -70,6 +70,8 @@ export function words(concept: string): string {
 
 /** Alguna de estas palabras o frases, enteras («bp» no casa con «bpm»). Admiten fragmentos de regex. */
 const any = (...terms: string[]) => new RegExp(` (?:${terms.join('|')}) `)
+/** «ES Zurbalejos»: estación de servicio, si es lo primero del concepto. */
+const STATION = /^ es [a-z]{3}/
 
 /** Catálogo: el primero que casa gana, así que lo específico va antes que lo general. */
 const CATALOG: [AutoKey, RegExp][] = [
@@ -190,6 +192,16 @@ const CATALOG: [AutoKey, RegExp][] = [
   [
     'tech',
     any(
+      'instant gaming',
+      'eneba',
+      'kinguin',
+      'g2a',
+      'cdkeys',
+      'royalcdkeys',
+      'epic games',
+      'riot games',
+      'backmarket',
+      'back market',
       'pccomponentes',
       'pc componentes',
       'media markt',
@@ -247,6 +259,20 @@ const CATALOG: [AutoKey, RegExp][] = [
   [
     'transport',
     any(
+      'flixbus',
+      'sncf',
+      'trenitalia',
+      'italo',
+      'deutsche bahn',
+      'db vertrieb',
+      'comboios',
+      'eurostar',
+      'movilidad',
+      'bicimad',
+      'tussam',
+      'tmb',
+      'fgc',
+      'ferrocarriles',
       'uber',
       'cabify',
       'bolt',
@@ -311,6 +337,35 @@ const CATALOG: [AutoKey, RegExp][] = [
   [
     'subscriptions',
     any(
+      'hetzner',
+      'hostinger',
+      'godaddy',
+      'namecheap',
+      'ovh',
+      'cloudflare',
+      'digitalocean',
+      'vercel',
+      'github',
+      'anthropic',
+      'claude',
+      'cursor',
+      'perplexity',
+      'midjourney',
+      'elevenlabs',
+      'suno',
+      'figma',
+      'linkedin',
+      'zoom us',
+      'zapier',
+      'n8n',
+      'instantly',
+      'nordvpn',
+      'proton',
+      'duolingo',
+      'crunchyroll',
+      'movistar plus',
+      'premium plan',
+      'plan fee',
       'apple com bill',
       'itunes',
       'icloud',
@@ -401,6 +456,11 @@ const CATALOG: [AutoKey, RegExp][] = [
   [
     'home',
     any(
+      'bazar',
+      'flying tiger',
+      'tedi',
+      'action',
+      'muy mucho',
       'ikea',
       'leroy merlin',
       'bricomart',
@@ -578,6 +638,41 @@ const CATALOG: [AutoKey, RegExp][] = [
   [
     'restaurants',
     any(
+      'coffee',
+      'cofee',
+      'cafes',
+      'areas s a u',
+      'areas sau',
+      'autogrill',
+      'lounge',
+      'pub',
+      'gastrobar',
+      'brunch',
+      'bakery',
+      'ristorante',
+      'trattoria',
+      'pizza',
+      'ramen',
+      'poke',
+      'wok',
+      'buffet',
+      'cantina',
+      'chiringuito',
+      'hamburgueseria',
+      'santagloria',
+      'granier',
+      'dunkin',
+      'tim hortons',
+      'llaollao',
+      'la tagliatella',
+      'tagliatella',
+      'ginos',
+      'udon',
+      'papa johns',
+      'tgb',
+      'the good burger',
+      'the fitzgerald',
+      'manolo bakes',
       'restaurante',
       'restaurant',
       'rest',
@@ -797,7 +892,7 @@ export function classify(m: Pick<Movement, 'concept' | 'amount'>, ctx: AutoConte
   // A tu nombre: de una cuenta tuya a otra.
   if (isSelf(w, ctx.selfTokens)) return AUTO_CATEGORIES.ownTransfer
   if (BIZUM.test(w)) return out ? pick(firstMatch(BIZUM_HINTS, w) ?? 'bizumOut') : AUTO_CATEGORIES.bizumIn
-  const merchant = firstMatch(CATALOG, w)
+  const merchant = firstMatch(CATALOG, w) ?? (STATION.test(w) ? 'fuel' : undefined)
   const kind = merchant && AUTO_CATEGORIES[merchant].kind
   if (out) return kind === 'expense' || kind === 'transfer' ? pick(merchant) : undefined
   // Lo que entra.
