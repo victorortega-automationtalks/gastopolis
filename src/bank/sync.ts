@@ -3,7 +3,8 @@ import { cleanConcept, sameKey, sharedNotes } from '../model/concept'
 import { groupKey } from '../model/classify'
 import { realCurrency } from '../model/accounts'
 import { signFor } from '../model/aggregate'
-import { classify, type AutoContext } from '../model/autocat'
+import { classify, isBizumKey, type AutoCategory, type AutoContext } from '../model/autocat'
+import { bizumCategoryId } from '../model/bizumReview'
 import type { CompiledRules } from '../model/rules'
 import type { Account, BankLink, Category, ISODate, Kind, Movement } from '../model/types'
 import type { EbSession, EbTransaction } from './enablebanking'
@@ -175,6 +176,10 @@ function shopIndex(history: Movement[], reserve: Set<string>): Map<string, strin
   return index
 }
 
+/** ¿La propuesta concreta algo que el historial dejaría en la categoría genérica de Bizum? */
+export const saysMore = (guess: AutoCategory, categoryId: string | undefined, categories: Category[]) =>
+  !!categoryId && !isBizumKey(guess.key) && categoryId === bizumCategoryId(categories)
+
 /**
  * Categoría para un movimiento nuevo: tus reglas; luego la que tuvo ese concepto (con el mismo sentido) si la elegiste
  * tú o el catálogo, no si se quedó «sin clasificar»; luego la clasificación automática; y si no, «sin clasificar».
@@ -195,9 +200,11 @@ export function categorize(d: Draft, c: Categorizer): Category {
     c.history.find((m) => sameSign(m) && m.conceptKey.length >= 4 && (key.startsWith(m.conceptKey) || m.conceptKey.startsWith(key))) ??
     c.history.find((m) => m.id === shopIndex(c.history, reserve).get(`${sign}|${groupKey(d.concept)}`))
   const byHistory = byId.get(prev?.categoryId ?? '')
-  if (fits(byHistory)) return byHistory!
   const guess = c.auto && classify(d, c.auto.ctx)
   const byAuto = guess && byId.get(c.auto!.ids.get(guess.key) ?? '')
+  // «Bizum enviados» no dice en qué: si el concepto sí lo dice, vale más que lo que tuvo otro Bizum.
+  if (guess && saysMore(guess, byHistory?.id, c.categories) && fits(byAuto)) return byAuto!
+  if (fits(byHistory)) return byHistory!
   if (fits(byAuto)) return byAuto!
   return byId.get(c.fallback[sign])!
 }

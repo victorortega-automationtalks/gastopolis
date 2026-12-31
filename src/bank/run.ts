@@ -21,6 +21,7 @@ import {
   toDrafts,
   type Categorizer,
   type OfferedAccount,
+  saysMore,
 } from './sync'
 
 export { offeredAccounts, type OfferedAccount } from './sync'
@@ -112,7 +113,10 @@ export async function syncAccount(accountId: string, opts: { manual?: boolean } 
     const reserve = new Set([fallback.expense, fallback.income])
     for (const d of drafts) {
       const auto = classify(d, ctx)
-      if (auto && !ids.has(auto.key) && reserve.has(categorize(d, base).id)) ids.set(auto.key, await ensureAutoCategory(auto))
+      if (!auto || ids.has(auto.key)) continue
+      const now = categorize(d, base).id
+      if (reserve.has(now) || (saysMore(auto, now, categories) && !base.rules.categoryFor(d.concept, 'expense', d.amount)))
+        ids.set(auto.key, await ensureAutoCategory(auto))
     }
     const cats = ids.size ? await db.categories.toArray() : categories
     const plan = reconcile(drafts, account, existing, accounts, { ...base, categories: cats, auto: { ctx, ids } })

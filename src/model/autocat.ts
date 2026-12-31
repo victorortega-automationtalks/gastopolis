@@ -726,20 +726,87 @@ const INCOME_CATALOG: [AutoKey, RegExp][] = [
   ['bonus', any('bonificacion', 'bonificaciones', 'cashback', 'promocion', 'recompensa', 'premio', 'campana fidelizacion')],
 ]
 
-/** Bizum: lo que dice el concepto manda («Bizum - cena» va a restaurantes); si no dice nada útil, a Bizum. */
+/**
+ * Bizum: lo que dice el concepto manda («Bizum - cena» va a restaurantes); si no dice nada útil, a Bizum. El primero que
+ * casa gana. Son palabras que escribe una persona, no el nombre de un comercio.
+ */
 const BIZUM = any('bizum')
 const BIZUM_HINTS: [AutoKey, RegExp][] = [
+  // Antes que «navidad» (regalos) o «casa» (hogar).
+  ['betting', any('loteria', 'loterias', 'decimos?', 'quiniela', 'primitiva', 'euromillones?', 'porra', 'apuestas?')],
+  ['online', any('wallapop', 'vinted', 'milanuncios', 'amazon', 'aliexpress', 'segunda mano')],
   [
     'restaurants',
-    any('cena', 'cenas', 'comida', 'comidas', 'desayuno', 'cafe', 'cafes', 'cervezas', 'birras', 'copas', 'pizza', 'sushi', 'restaurante', 'bar'),
+    any(
+      'cenas?',
+      'cenita',
+      'comidas?',
+      'comer',
+      'almuerzos?',
+      'desayunos?',
+      'meriendas?',
+      'cafes?',
+      'cafelito',
+      'cervezas?',
+      'canas',
+      'birras?',
+      'copas?',
+      'vinos?',
+      'tapas',
+      'pizzas?',
+      'sushi',
+      'kebab',
+      'burger',
+      'hamburguesas?',
+      'bocatas?',
+      'bocadillos?',
+      'helados?',
+      'restaurante',
+      'bar',
+      'propinas?',
+      'propins?',
+    ),
   ],
-  ['fuel', any('gasolina', 'gasoil', 'diesel')],
+  ['fuel', any('gasolina', 'gasofa', 'gasoil', 'gasoleo', 'diesel')],
+  ['transport', any('tribbu', 'blablacar', 'taxi', 'uber', 'cabify', 'bolt', 'metro', 'bus', 'autobus', 'tren', 'parking', 'peajes?')],
   ['vehicle', any('coche', 'taller', 'bateria', 'itv', 'moto', 'ruedas')],
-  ['gifts', any('regalo', 'regalos', 'reyes', 'cumple', 'cumpleanos', 'navidad', 'boda')],
-  ['travel', any('viaje', 'hotel', 'apartamento', 'apartamentos', 'casa rural', 'vuelo', 'vuelos', 'billetes')],
-  ['leisure', any('entrada', 'entradas', 'concierto', 'festival', 'cine', 'pulsera')],
+  ['gifts', any('regalos?', 'regalito', 'reyes', 'cumple', 'cumpleanos', 'navidad', 'boda', 'amigo invisible')],
+  ['travel', any('viaje', 'hotel', 'airbnb', 'apartamentos?', 'casa rural', 'vuelos?', 'billetes?')],
+  ['leisure', any('entradas?', 'conciertos?', 'festival', 'cine', 'teatro', 'pulsera', 'fiesta', 'discoteca', 'bolos', 'escape room')],
+  ['health', any('terapia', 'psicolog[oa]', 'psicologia', 'fisio', 'fisioterapia', 'dentista', 'medico', 'farmacia', 'medicinas?', 'medicamentos?')],
+  ['sport', any('gym', 'gimnasio', 'padel', 'futbol', 'tenis', 'pista', 'escalada', 'yoga', 'crossfit')],
+  ['beauty', any('peluqueria', 'peluquer[oa]', 'corte de pelo')],
+  [
+    'tech',
+    any(
+      'ssd',
+      'disco duro',
+      'ordenador',
+      'portatil',
+      'lenovo',
+      'placa base',
+      'grafica',
+      'monitor',
+      'teclado',
+      'movil',
+      'iphone',
+      'ipad',
+      'cargador',
+      'auriculares',
+    ),
+  ],
+  ['subscriptions', any('netflix', 'spotify', 'hbo', 'disney', 'youtube', 'suscripcion')],
+  ['supermarket', any('mercadona', 'carrefour', 'lidl', 'aldi', 'supermercado', 'super')],
   ['home', any('alquiler', 'luz', 'agua', 'piso', 'casa')],
 ]
+/** «comidaaa» → «comida», «cenaa» → «cena»: letras repetidas de quien escribe con prisa o con ganas. */
+const calm = (w: string) => w.replace(/([a-zñ])\1{2,}/g, '$1').replace(/([aeo])\1+(?= )/g, '$1')
+
+/** Las categorías de Bizum: dicen cómo se pagó, no en qué. */
+export const isBizumKey = (key: string) => key === 'bizumOut' || key === 'bizumIn'
+
+/** A quién va un envío de Revolut y similares: «Cena To Luis P» → luis, p. */
+const recipient = (w: string) => / to ((?:[a-zñ]+ ){1,4})$/.exec(w)?.[1].trim().split(' ')
 
 /** Empresas: S.L., S.A., S.L.U., España, Consulting… (para reconocer a quien te paga). */
 const COMPANY = any(
@@ -790,6 +857,7 @@ const NOT_NAME = new Set(
 /** Palabras de un concepto que parece un nombre de persona («Ana García López»): 2 a 4 palabras, solo letras. */
 function personTokens(concept: string): string[] | undefined {
   const ws = words(concept)
+    .replace(/^ (?:to|from) /, ' ')
     .trim()
     .split(' ')
     .filter((w) => !/\d/.test(w))
@@ -865,10 +933,20 @@ export function autoContext(movements: Sample[]): AutoContext {
 
 /**
  * Un movimiento a tu nombre: lleva todas las palabras de tu nombre y como mucho otra más (un segundo apellido, un
- * «Pago»…). «Uniforme árbitro + tu nombre» es una compra, no un traspaso.
+ * «Pago»…). «Uniforme árbitro + tu nombre» es una compra, no un traspaso. Si dice a quién va («Pago Luis - cuota To Ana
+ * Garcia»), manda eso, ponga lo que ponga delante; «To Ana G» solo si tu nombre entero está también.
  */
 function isSelf(w: string, self: string[]): boolean {
-  if (self.length < 2 || !self.every((t) => w.includes(` ${t} `))) return false
+  if (self.length < 2) return false
+  const whole = self.every((t) => w.includes(` ${t} `))
+  const to = recipient(w)
+  if (to) {
+    const mine = to.filter((t) => self.includes(t)).length
+    if (mine >= 2 && to.length - mine <= 1) return true
+    if (whole && mine >= 1 && to.every((t) => self.includes(t) || (t.length === 1 && self.some((s) => s.startsWith(t))))) return true
+    return false
+  }
+  if (!whole) return false
   const rest = w
     .trim()
     .split(' ')
@@ -891,7 +969,14 @@ export function classify(m: Pick<Movement, 'concept' | 'amount'>, ctx: AutoConte
   const pick = (k?: AutoKey) => (k ? AUTO_CATEGORIES[k] : undefined)
   // A tu nombre: de una cuenta tuya a otra.
   if (isSelf(w, ctx.selfTokens)) return AUTO_CATEGORIES.ownTransfer
-  if (BIZUM.test(w)) return out ? pick(firstMatch(BIZUM_HINTS, w) ?? 'bizumOut') : AUTO_CATEGORIES.bizumIn
+  if (BIZUM.test(w)) return out ? pick(firstMatch(BIZUM_HINTS, calm(w)) ?? 'bizumOut') : AUTO_CATEGORIES.bizumIn
+  // Un envío a una persona por otra vía (Revolut) se lee igual: el nombre no es un comercio.
+  const to = out && recipient(w)
+  if (to) {
+    // Sin el nombre, que puede ser cualquier palabra («Luis Casa Reyes»).
+    const said = w.replace(/ to [a-zñ ]+$/, ' ').replace(new RegExp(`^ ${to[0]} [a-zñ]+(?= )`), '')
+    return pick(firstMatch(BIZUM_HINTS, calm(said)))
+  }
   const merchant = firstMatch(CATALOG, w) ?? (STATION.test(w) ? 'fuel' : undefined)
   const kind = merchant && AUTO_CATEGORIES[merchant].kind
   if (out) return kind === 'expense' || kind === 'transfer' ? pick(merchant) : undefined
@@ -916,5 +1001,6 @@ export function findCategory(auto: AutoCategory, categories: Pick<Category, 'id'
     const c = categories.find((x) => x.kind === auto.kind && normalizeKey(x.name) === n)
     if (c) return c.id
   }
-  return undefined
+  // «Ocio y fiesta» es tu «Ocio»: mejor esa que crear otra casi igual.
+  return categories.find((x) => x.kind === auto.kind && names.some((n) => normalizeKey(x.name).startsWith(`${n} y `)))?.id
 }
