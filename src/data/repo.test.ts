@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { detectTables } from '../import/detect'
 import { buildPlan, defaultTableConfig } from '../import/plan'
-import type { SheetGrid } from '../import/read'
+import { readBuffer, type SheetGrid } from '../import/read'
 import { totals } from '../model/aggregate'
 import { db, GastopolisDB } from './db'
 import { queries } from './queries'
@@ -12,6 +12,7 @@ import {
   addMovement,
   applyBankSync,
   applyImport,
+  applyReview,
   applyRulesToExisting,
   assignAccount,
   bankFallbacks,
@@ -38,6 +39,7 @@ import {
   recategorize,
   removeSample,
   resetAll,
+  refreshCategoryColors,
   restoreBackup,
   restoreMovements,
   saveBankSecret,
@@ -47,10 +49,13 @@ import {
   setCategoryKind,
   setNote,
   splitCategory,
+  toCSV,
   undoCategoryChange,
   undoClassified,
   undoImport,
+  undoReview,
   updateCategory,
+  updateMovement,
   validateBackup,
 } from './repo'
 import { buildSample } from './sample'
@@ -107,6 +112,19 @@ describe('importación', () => {
   })
 })
 
+/** Todo lo que puede cambiar al fusionar o dividir. */
+const everything = async () => {
+  const by = <T extends { id: string }>(xs: T[]) => xs.sort((a, b) => a.id.localeCompare(b.id))
+  return [
+    by(await db.categories.toArray()),
+    by(await db.movements.toArray()),
+    by(await db.rules.toArray()),
+    by(await db.goals.toArray()),
+    by(await db.scenarios.toArray()),
+    by(await db.classified.toArray()),
+  ]
+}
+
 describe('categorías', () => {
   it('al cambiar el tipo, los movimientos cambian de signo', async () => {
     await importOnce()
@@ -127,19 +145,6 @@ describe('categorías', () => {
     expect(moved).toHaveLength(3)
     expect(moved.every((m) => m.amount > 0)).toBe(true)
   })
-
-  /** Todo lo que puede cambiar al fusionar o dividir. */
-  const everything = async () => {
-    const by = <T extends { id: string }>(xs: T[]) => xs.sort((a, b) => a.id.localeCompare(b.id))
-    return [
-      by(await db.categories.toArray()),
-      by(await db.movements.toArray()),
-      by(await db.rules.toArray()),
-      by(await db.goals.toArray()),
-      by(await db.scenarios.toArray()),
-      by(await db.classified.toArray()),
-    ]
-  }
 
   it('fusionar junta los movimientos sin tocar importes, y se lleva reglas, subcategorías, escenarios e historial', async () => {
     const [a, b] = await Promise.all(['Bares F', 'Cafés F'].map((name) => createCategory({ name, kind: 'expense' })))
@@ -264,6 +269,80 @@ describe('categorías', () => {
   })
 })
 
+describe('colores de las categorías', () => {
+  it('separa los repetidos una sola vez, también al restaurar una copia antigua, y las nuevas no repiten', async () => {
+    const ids = await Promise.all(['Uno C', 'Dos C'].map((name) => createCategory({ name, kind: 'expense', color: '#3987e5' })))
+    const colors = async () => (await db.categories.bulkGet(ids)).map((c) => c!.color)
+    await db.settings.clear()
+    const old = await exportBackup()
+    await refreshCategoryColors()
+    const fixed = await colors()
+    expect(new Set(fixed).size).toBe(2)
+    // Lo que elijas después se respeta aunque repita.
+    await Promise.all(ids.map((id) => db.categories.update(id, { color: '#3987e5' })))
+    await refreshCategoryColors()
+    expect(new Set(await colors()).size).toBe(1)
+    await restoreBackup(validateBackup(JSON.parse(JSON.stringify(old))))
+    expect(await colors()).toEqual(fixed)
+    const used = (await db.categories.where('kind').equals('expense').toArray()).map((c) => c.color)
+    expect(used).not.toContain((await db.categories.get(await createCategory({ name: 'Tres C', kind: 'expense' })))!.color)
+  })
+})
+
+describe('exportar e importar', () => {
+  /** El CSV de la app, leído como lo leería cualquiera que lo abra. */
+  async function reimport(csv: string) {
+    const file = readBuffer('gastopolis.csv', new TextEncoder().encode(csv).buffer as ArrayBuffer)
+    const existing = { movements: await db.movements.toArray(), categories: await db.categories.toArray() }
+    const plan = buildPlan(file, file.sheets.flatMap(detectTables).map(defaultTableConfig), existing)
+    return { plan, result: await applyImport(plan) }
+  }
+
+  it('lo exportado vuelve a entrar con las mismas cifras, también lo que te devolvieron', async () => {
+    const cena = await createCategory({ name: 'Cenas X', kind: 'expense' })
+    const sueldo = await createCategory({ name: 'Sueldo X', kind: 'income' })
+    const tras = await createCategory({ name: 'Traspasos entre mis cuentas', kind: 'transfer' })
+    const cuenta = await createAccount({ name: 'Cuenta; de diario', kind: 'other', color: '#2563eb', icon: 'Wallet' })
+    for (const [date, amount, concept, categoryId, back] of [
+      ['2026-10-01', 40, 'Zurba', cena, false],
+      ['2026-10-02', 25, 'Zurba', cena, false],
+      ['2026-10-03', 18, 'Zurba', cena, false],
+      ['2026-10-04', 30, 'Zurba', cena, true],
+      ['2026-10-05', 1500, 'Quelo', sueldo, false],
+      ['2026-10-06', 60, 'Quelo', sueldo, true],
+      ['2026-10-07', -200, 'Orla', tras, false],
+    ] as const)
+      await addMovement({ date, amount, concept, categoryId, back, accountId: cuenta })
+    const before = await db.movements.toArray()
+    const csv = toCSV(before, await db.categories.toArray(), await db.accounts.toArray())
+    expect(csv.split('\n')[0]).toBe('\uFEFFFecha;Concepto;Categoría;Importe;Tipo;Cuenta;Notas')
+    expect(csv).toContain('2026-10-04;Zurba;Cenas X;30,00;gasto;"Cuenta; de diario";')
+    // Sin la lista de cuentas, la columna queda vacía en vez de enseñar un identificador.
+    expect(toCSV(before, await db.categories.toArray())).toContain('2026-10-04;Zurba;Cenas X;30,00;gasto;;')
+
+    // Sobre los mismos datos no entra nada dos veces.
+    expect((await reimport(csv)).result.movements).toBe(0)
+
+    await resetAll()
+    expect((await reimport(csv)).result).toMatchObject({ movements: 7, categories: 3 })
+    const after = await db.movements.toArray()
+    const lines = (ms: typeof after) => ms.map((m) => `${m.date} ${m.concept} ${m.amount} ${m.kind}`).sort()
+    expect(lines(after)).toEqual(lines(before))
+    expect(totals(after)).toMatchObject({ expense: 53, income: 1440, net: 1387 })
+  })
+
+  it('lo que entra en una categoría que resta del gasto se queda en ella, sin darle la vuelta ni crear otra igual', async () => {
+    const back = await createCategory({ name: 'Bizum recibidos', kind: 'expense' })
+    const { plan, result } = await reimport(
+      'Fecha;Concepto;Categoría;Importe;Tipo\n2026-10-04;Zurba;Bizum recibidos;30,00;ingreso\n2026-10-05;Quelo;Orla;12,00;ingreso',
+    )
+    expect(plan.categories.find((c) => c.name === 'Bizum recibidos')).toMatchObject({ kind: 'expense', existingId: back })
+    expect(result).toMatchObject({ movements: 2, categories: 1 })
+    expect((await db.categories.toArray()).filter((c) => c.name === 'Bizum recibidos')).toHaveLength(1)
+    expect((await db.movements.toArray()).find((m) => m.concept === 'Zurba')).toMatchObject({ amount: 30, kind: 'expense', categoryId: back })
+  })
+})
+
 describe('movimientos', () => {
   it('aplica el signo según la categoría', async () => {
     await importOnce()
@@ -275,6 +354,130 @@ describe('movimientos', () => {
     const trabajo = cats.find((c) => c.name === 'Trabajo')!
     await recategorize([id], trabajo.id)
     expect((await db.movements.get(id))?.amount).toBe(30)
+  })
+
+  it('lo que te devuelven resta en su categoría; lo que dice el banco nunca cambia de sentido', async () => {
+    const [cena, sueldo, tras] = await Promise.all([
+      createCategory({ name: 'Cenas D', kind: 'expense' }),
+      createCategory({ name: 'Sueldo D', kind: 'income' }),
+      createCategory({ name: 'Traspasos D', kind: 'transfer' }),
+    ])
+    const typed = { date: '2026-10-01', concept: 'Zurba', back: true }
+    const [a, b, c] = [
+      await addMovement({ ...typed, amount: 12, categoryId: cena }),
+      await addMovement({ ...typed, amount: 50, categoryId: sueldo }),
+      await addMovement({ ...typed, amount: -30, categoryId: tras }),
+    ]
+    const amounts = async (...ids: string[]) => (await db.movements.bulkGet(ids)).map((m) => m!.amount)
+    expect(await amounts(a, b, c)).toEqual([12, -50, -30])
+    expect(totals(await db.movements.bulkGet([a, b]).then((ms) => ms.map((m) => m!)))).toMatchObject({ expense: -12, income: -50 })
+
+    // Lo trajo el banco: al pasarlo a un gasto sigue entrando, aunque se edite el importe o el concepto.
+    const bank = await addMovement({ date: '2026-10-02', amount: 20, concept: 'Quelo', categoryId: sueldo })
+    await db.movements.update(bank, { source: 'bank' })
+    await recategorize([bank], cena)
+    expect(await amounts(bank)).toEqual([20])
+    await updateMovement(bank, { date: '2026-10-02', amount: 25, concept: 'Quelo', categoryId: cena })
+    expect(await amounts(bank)).toEqual([25])
+
+    // Desde Clasificar se dice qué era, no si entró o salió: ni lo apuntado a mano se da la vuelta.
+    const hand = await addMovement({ date: '2026-10-02', amount: 9, concept: 'Quelo', categoryId: sueldo })
+    const [entry] = await classifyMany([{ name: 'Quelo', ids: [hand], categoryId: cena }])
+    expect(await db.movements.get(hand)).toMatchObject({ amount: 9, kind: 'expense' })
+    await undoClassified([entry])
+    expect(await db.movements.get(hand)).toMatchObject({ amount: 9, kind: 'income' })
+  })
+})
+
+describe('revisión de lo guardado', () => {
+  it('se aplica entera sin cambiar un importe, y se deshace dejando todo como estaba', async () => {
+    const bizum = await createCategory({ name: 'Bizum recibidos', kind: 'income' })
+    const child = await createCategory({ name: 'De casa', kind: 'income', parentId: bizum })
+    const cenas = await createCategory({ name: 'Cenas V', kind: 'expense' })
+    const gas = await createCategory({ name: 'Gasolina V', kind: 'expense' })
+    const add = (concept: string, amount: number, categoryId: string) => addMovement({ date: '2026-10-01', amount, concept, categoryId })
+    const [cena, otra, jeje, bar, taller, zurba, deja] = [
+      await add('Bizum cena', 20, bizum),
+      await add('Bizum cena', 10, bizum),
+      await add('Bizum jeje', 5, bizum),
+      await add('Bar Zurbalejos', 8, gas),
+      await add('Quelo Zurbalejos', 9, gas),
+      await add('Zurbalejos Centro', 40, gas),
+      await add('Yota Zurbalejos', 3, gas),
+    ]
+    const wide = await createRule({ matchType: 'contains', pattern: 'zurbalejos', categoryId: gas })
+    const ofCena = await createRule({ matchType: 'contains', pattern: 'bizum cena', categoryId: bizum })
+    const before = await everything()
+    const all = [cena, otra, jeje, bar, taller, zurba, deja]
+    const amounts = async () => (await db.movements.bulkGet(all)).map((m) => m!.amount)
+    const sums = await amounts()
+
+    const receipt = await applyReview({
+      turns: [{ id: bizum, ids: [jeje] }],
+      moves: [
+        { from: bizum, categoryId: cenas, ids: [cena, otra] },
+        { from: gas, auto: { key: 'x', name: 'Taller V', kind: 'expense' }, ids: [bar, taller] },
+        { from: gas, categoryId: gas, ids: [deja] },
+      ],
+      rules: [{ id: wide, pattern: 'zurbalejos centro' }],
+    })
+    const taller2 = (await db.categories.toArray()).find((c) => c.name === 'Taller V')!
+    expect((await db.movements.bulkGet(all)).map((m) => [m!.categoryId, m!.kind])).toEqual([
+      [cenas, 'expense'],
+      [cenas, 'expense'],
+      [bizum, 'expense'],
+      [taller2.id, 'expense'],
+      [taller2.id, 'expense'],
+      [gas, 'expense'],
+      [gas, 'expense'],
+    ])
+    expect(await amounts()).toEqual(sums)
+    expect(await db.categories.get(bizum)).toMatchObject({ kind: 'expense' })
+    // La regla de lo que se va se va con ello; la demasiado amplia se queda con el comercio.
+    expect([(await db.rules.get(ofCena))!.set.categoryId, (await db.rules.get(wide))!.pattern]).toEqual([cenas, 'zurbalejos centro'])
+    const log = await queries.classifiedNewestFirst()
+    expect(log.map((e) => [e.name, e.items.length, !!e.turned])).toEqual([
+      ['Lo que hay en «Bizum recibidos» resta', 1, true],
+      ['Bizum cena', 2, false],
+      ['Estaban en «Gasolina V»', 2, false],
+      ['Yota Zurbalejos', 1, false],
+    ])
+    await expect(changeClassified(log[0].id, cenas)).rejects.toThrow()
+
+    expect(await undoReview(receipt)).toBeGreaterThan(0)
+    await db.categories.delete(taller2.id)
+    expect(await everything()).toEqual(before)
+    expect((await db.categories.get(child))!.parentId).toBe(bizum)
+  })
+
+  it('no toca lo que se haya movido entretanto, y deshacer respeta lo que cambies después', async () => {
+    const [a, b, c] = await Promise.all(['A V', 'B V', 'C V'].map((name) => createCategory({ name, kind: 'expense' })))
+    const ids = [
+      await addMovement({ date: '2026-10-01', amount: 1, concept: 'Uno', categoryId: a }),
+      await addMovement({ date: '2026-10-01', amount: 2, concept: 'Dos', categoryId: a }),
+      await addMovement({ date: '2026-10-01', amount: 3, concept: 'Tres', categoryId: a }),
+    ]
+    await recategorize([ids[0]], c)
+    const receipt = await applyReview({ turns: [], moves: [{ from: a, categoryId: b, ids }], rules: [] })
+    const where = async () => (await db.movements.bulkGet(ids)).map((m) => m!.categoryId)
+    expect(await where()).toEqual([c, b, b])
+    await recategorize([ids[1]], c)
+    expect(await undoReview(receipt)).toBe(1)
+    expect(await where()).toEqual([c, c, a])
+  })
+
+  it('si la categoría que dejó de ser de ingreso desaparece, ya no se puede volver atrás (y no se intenta)', async () => {
+    const [bizum, otra] = [await createCategory({ name: 'Bizum recibidos', kind: 'income' }), await createCategory({ name: 'Otra V', kind: 'expense' })]
+    const id = await addMovement({ date: '2026-10-01', amount: 5, concept: 'Bizum', categoryId: bizum })
+    const receipt = await applyReview({ turns: [{ id: bizum, ids: [id] }], moves: [], rules: [] })
+    const change = await mergeCategories([bizum, otra], otra)
+    expect(await db.classified.count()).toBe(0)
+    expect(await undoReview(receipt)).toBe(0)
+    expect(await db.movements.get(id)).toMatchObject({ categoryId: otra, kind: 'expense', amount: 5 })
+    // Al deshacer la fusión vuelve también lo apuntado.
+    await undoCategoryChange(change)
+    expect(await undoReview(receipt)).toBe(1)
+    expect(await db.movements.get(id)).toMatchObject({ categoryId: bizum, kind: 'income', amount: 5 })
   })
 })
 

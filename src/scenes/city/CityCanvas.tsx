@@ -29,8 +29,8 @@ export interface CityCanvasProps {
   frameKey: string
   /** Id del nodo visible: siembra el decorado para que no cambie entre renders. */
   viewId: string
-  /** Importe del nodo visible, para el % de cada rótulo. */
-  total: number
+  /** Lo que suman los bloques a la vista: sobre ello va el % de cada rótulo. */
+  gross: number
   /** Icono de categoría de un nodo, si lo tiene. */
   iconFor: (node: CityNode) => string | undefined
   onHover: (id: string | null) => void
@@ -248,10 +248,10 @@ function useLabelSpecs({
   quality,
   currency,
   locale,
-  total,
+  gross,
   iconFor,
   growth,
-}: Pick<CityCanvasProps, 'layout' | 'hoveredId' | 'selectedId' | 'quality' | 'currency' | 'locale' | 'total' | 'iconFor' | 'growth'>): LabelSpec[] {
+}: Pick<CityCanvasProps, 'layout' | 'hoveredId' | 'selectedId' | 'quality' | 'currency' | 'locale' | 'gross' | 'iconFor' | 'growth'>): LabelSpec[] {
   return useMemo(() => {
     // En la reproducción, cada rótulo dice lo que lleva hasta la fecha (los distritos, la suma de sus edificios).
     const shown = new Map<string, number>()
@@ -266,7 +266,7 @@ function useLabelSpecs({
     }
     const valueOf = (n: CityNode) => (growth ? (shown.get(n.id) ?? 0) : n.value)
     const pct = (n: CityNode) => {
-      const base = growth ? growth.total : total
+      const base = growth ? growth.gross : gross
       return base > 0 ? fmtPercent(valueOf(n) / base, locale) : undefined
     }
     const area = layout.size * layout.size
@@ -300,7 +300,7 @@ function useLabelSpecs({
       })
     }
     return fixed
-  }, [layout, hoveredId, selectedId, quality, currency, locale, total, iconFor, growth])
+  }, [layout, hoveredId, selectedId, quality, currency, locale, gross, iconFor, growth])
 }
 
 function Rig({ layout, frameKey, viewId }: { layout: CityLayout; frameKey: string; viewId: string }) {

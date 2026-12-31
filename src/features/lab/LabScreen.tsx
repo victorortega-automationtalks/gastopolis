@@ -430,6 +430,7 @@ function LeverEditor({
   onRemove: () => void
 }) {
   const expenseCats = [...base.expenseByCat]
+    .filter(([, v]) => v > 0)
     .sort((a, b) => b[1] - a[1])
     .map(([id, v]) => ({ id, v, name: categories.find((c) => c.id === id)?.name ?? 'Sin categoría' }))
   const monthly = leverMonthly(base, l)

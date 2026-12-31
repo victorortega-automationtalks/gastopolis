@@ -12,6 +12,7 @@ import { Button, Card, Field, Money, Segmented } from '../../ui/components/primi
 import { AccountEditor } from './AccountEditor'
 import { AccountTile } from './AccountTile'
 import { nextManual, useNow } from './bankTime'
+import { Away } from './Away'
 import { BankSetup } from './BankSetup'
 import { ConnectBank } from './ConnectBank'
 import { PanelGuide } from './PanelGuide'
@@ -63,7 +64,11 @@ export function AccountsScreen() {
             {accounts.length ? (
               <>
                 <div className="text-sm text-ink-muted">Tienes en total</div>
-                <Money value={total} className="text-3xl font-semibold tracking-tight" />
+                {uncounted.length < accounts.length ? (
+                  <Money value={total} className="text-3xl font-semibold tracking-tight" />
+                ) : (
+                  <div className="text-xl font-semibold">Aún no se sabe</div>
+                )}
                 {uncounted.length > 0 && (
                   <div className="mt-0.5 text-xs text-ink-muted">
                     Sin contar{' '}
@@ -109,11 +114,12 @@ export function AccountsScreen() {
           </div>
         )}
         {fresh > 0 && (
-          <button onClick={showNew} className="mt-3 flex items-center gap-1.5 text-sm font-medium text-accent-2 hover:underline">
+          <button onClick={showNew} className="mt-3 flex items-center gap-1.5 text-sm font-medium text-accent-2 hover:underline pointer-coarse:min-h-11">
             <Sparkles size={14} /> Ver lo último que ha llegado del banco
           </button>
         )}
         {loose > 0 && accounts.length > 0 && <Loose count={loose} accounts={accounts} />}
+        {accounts.length > 0 && <Away />}
       </Card>
 
       {bankEnabled && <BankSettings connected={banks.length > 0} secret={secret} onSetup={() => setSetup(true)} />}

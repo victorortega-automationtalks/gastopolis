@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen } from 'lucide-
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
 import { useCategoryMap, useSettings } from '../../data/hooks'
 import { withAlpha } from '../../lib/color'
+import { shareOf } from '../../model/aggregate'
 import { fmtDate, fmtMoney } from '../../model/format'
 import type { CityNode } from '../../model/hierarchy'
 import { shownDate } from '../../model/payday'
@@ -101,18 +102,19 @@ export function DirStatView({
   }
 
   const rows = useMemo(() => {
-    const out: { node: CityNode; depth: number; parent?: CityNode }[] = []
-    const walk = (n: CityNode, depth: number, parent?: CityNode) => {
-      out.push({ node: n, depth, parent })
+    const out: { node: CityNode; depth: number; share: number | null }[] = []
+    const walk = (n: CityNode, depth: number, share: number | null) => {
+      out.push({ node: n, depth, share })
       if (!expanded.has(n.id)) return
       const kids = n.children ?? []
-      for (const c of kids.slice(0, 500)) walk(c, depth + 1, n)
+      const part = shareOf(kids.map((c) => c.value))
+      for (const c of kids.slice(0, 500)) walk(c, depth + 1, part(c.value))
     }
-    walk(view, 0)
+    walk(view, 0, 1)
     return out
   }, [view, expanded])
 
-  const total = view.value
+  const part = shareOf(legend.map((l) => l.value))
   const selectedNode = selected ? (selected === view.id ? view : findDeep(view, selected)) : null
 
   return (
@@ -132,10 +134,9 @@ export function DirStatView({
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ node: n, depth, parent }) => {
+              {rows.map(({ node: n, depth, share }) => {
                 const hasKids = !!n.children?.length
                 const open = expanded.has(n.id)
-                const pct = parent ? n.value / (parent.value || 1) : 1
                 const isSel = selected === n.id
                 const Icon = hasKids ? (open ? FolderOpen : Folder) : FileText
                 return (
@@ -181,11 +182,11 @@ export function DirStatView({
                       {/* «Proporción» como en WinDirStat: un color por profundidad, la barra sangrada según el nivel. */}
                       <div className="h-3.5" style={{ marginLeft: Math.min(depth, 6) * 6 }}>
                         <div className="h-full" style={{ background: depthTrack(depth) }}>
-                          <div className="h-full" style={{ width: `${pct * 100}%`, background: depthColor(depth) }} />
+                          <div className="h-full" style={{ width: `${(share ?? 0) * 100}%`, background: depthColor(depth) }} />
                         </div>
                       </div>
                     </td>
-                    <td className="text-right tabular-nums">{(pct * 100).toFixed(2).replace('.', ',')} %</td>
+                    <td className="text-right tabular-nums">{share == null ? '' : `${(share * 100).toFixed(2).replace('.', ',')} %`}</td>
                     <td className="text-right tabular-nums">{money(n.value)}</td>
                     <td className="text-right tabular-nums">{n.count.toLocaleString('es-ES')}</td>
                     <td className="text-right tabular-nums">{lastDate.get(n.id) ? fmtDate(lastDate.get(n.id)!) : ''}</td>
@@ -225,7 +226,7 @@ export function DirStatView({
                       <span className="block h-3.5 w-9 rounded-[2px]" style={cushionSwatch(color)} />
                     </td>
                     <td className="text-right tabular-nums">{money(l.value)}</td>
-                    <td className="text-right tabular-nums">{total ? ((l.value / total) * 100).toFixed(1).replace('.', ',') : '0'}</td>
+                    <td className="text-right tabular-nums">{((part(l.value) ?? 0) * 100).toFixed(1).replace('.', ',')}</td>
                   </tr>
                 )
               })}
@@ -250,7 +251,7 @@ export function DirStatView({
         <span className="min-w-0 flex-1 truncate">
           {selectedNode ? `${selectedNode.label} · ${money(selectedNode.value)} · ${selectedNode.count} mov.` : ''}
         </span>
-        <span className="num">Total: {money(total)}</span>
+        <span className="num">Total: {money(view.value)}</span>
         <span className="num">{view.count.toLocaleString('es-ES')} movimientos</span>
       </div>
     </div>

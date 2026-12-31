@@ -13,6 +13,7 @@ import {
   Flame,
   RotateCcw,
   SlidersHorizontal,
+  Scale,
   TriangleAlert,
   Upload,
   Wallet,
@@ -21,8 +22,8 @@ import {
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import { useAccounts, useCategories, useCategoryMap, useGoals, useMovements, useSettings, useUnclassifiedCount } from '../../data/hooks'
 import { withAlpha } from '../../lib/color'
-import { descendantIds, totals } from '../../model/aggregate'
-import { fmtDate, fmtMoney, fmtMonth, fmtPercent } from '../../model/format'
+import { descendantIds, shareOf, totals } from '../../model/aggregate'
+import { fmtDate, fmtMoney, fmtMonth, fmtPercent, namesPhrase } from '../../model/format'
 import { buildHierarchy } from '../../model/hierarchy'
 import { GOAL_STATUS_LABEL, goalProgress } from '../../model/goals'
 import { dailyAllowance, type Allowance } from '../../model/allowance'
@@ -31,6 +32,7 @@ import { monthClose, type MonthClose } from '../../model/monthClose'
 import { LEAK_ICON } from '../../model/leaks'
 import { DEFAULT_FILTERS, monthKey, today } from '../../model/period'
 import { CADENCE_LABEL, detectRecurring, upcomingCharges } from '../../model/recurring'
+import { reviewCount } from '../../model/review'
 import { addMonths, monthlyByCategory, monthlyTotals, monthRange, monthsOf } from '../../model/series'
 import type { Movement } from '../../model/types'
 import { layoutCity } from '../../scenes/city/layout'
@@ -40,6 +42,8 @@ import { ColumnChart } from '../../ui/charts/Charts'
 import { Button, Card } from '../../ui/components/primitives'
 import { CategoryIcon } from '../../ui/icons'
 import { useOpenInCity } from '../city/openInCity'
+import { useClassify } from '../classify/store'
+import { useReview, useReviewEffect } from '../classify/useReview'
 import { useLeaks } from '../leaks/useLeaks'
 import { moneyFlow } from '../../model/flow'
 import { RiverChart } from '../river/RiverChart'
@@ -77,7 +81,10 @@ function useDashboardData(movements: Movement[], month: string, asOf: string) {
       movements.filter((m) => m.date <= ref),
       ref,
     )
-    const top = monthlyByCategory(cur, categories, 'expense').rows.slice(0, 5)
+    const spentIn = monthlyByCategory(cur, categories, 'expense').rows
+    const top = spentIn.filter((r) => r.total > 0)
+    // Donde ha vuelto más de lo que salió no hay barra que pintar, pero ese dinero ya está restado del total.
+    const returned = spentIn.filter((r) => r.total < 0).reverse()
     const yearStart = `${month.slice(0, 4)}-01`
     const ytd = totals(movements.filter((m) => monthKey(m.date) >= yearStart && monthKey(m.date) <= month))
     return {
@@ -95,7 +102,9 @@ function useDashboardData(movements: Movement[], month: string, asOf: string) {
       // Solo del mes en curso de verdad: con datos atrasados, un «al día» no diría nada útil.
       allowance: month === monthKey(today()) ? dailyAllowance(movements, recurring, ref) : null,
       ytd,
-      top,
+      top: top.slice(0, 5),
+      share: shareOf(spentIn.map((r) => r.total)),
+      returned,
       projection: monthProjection(movements, ref),
       budgets: budgetStatus(movements, categories, ref),
       streak: noSpendStreak(movements, ref),
@@ -282,19 +291,24 @@ function CardHead({ title, action }: { title: string; action?: ReactNode }) {
   )
 }
 
+/** Abre en Movimientos lo de unas categorías en el mes elegido. */
+function useOpenMovements(month: string) {
+  const setFilters = useUI((s) => s.setFilters)
+  const navigate = useUI((s) => s.navigate)
+  return (categoryIds: string[]) => {
+    const period = month === monthKey(today()) ? DEFAULT_FILTERS.period : { preset: 'custom' as const, from: `${month}-01`, to: monthEndOf(month) }
+    setFilters({ categoryIds, search: '', fine: undefined, period })
+    navigate('movimientos')
+  }
+}
+
 /** Lo primero que se ve: cuánto llevas gastado y si es más o menos de lo normal, en una frase. */
 function HeroCard({ d, month, money, onReview }: { d: Data; month: string; money: MoneyFn; onReview?: () => void }) {
   const { spent, usual } = d.pace
   const diff = usual == null ? null : spent - usual
   const day = +d.ref.slice(8, 10)
   const days = +monthEndOf(month).slice(8, 10)
-  const setFilters = useUI((s) => s.setFilters)
-  const navigate = useUI((s) => s.navigate)
-  const openCause = (id: string) => {
-    const period = month === monthKey(today()) ? DEFAULT_FILTERS.period : { preset: 'custom' as const, from: `${month}-01`, to: monthEndOf(month) }
-    setFilters({ categoryIds: [id], search: '', fine: undefined, period })
-    navigate('movimientos')
-  }
+  const openCause = useOpenMovements(month)
   const calm = diff != null && Math.abs(diff) < Math.max(5, (usual ?? 0) * 0.03)
   return (
     <Card className="flex h-full flex-col p-6">
@@ -339,7 +353,7 @@ function HeroCard({ d, month, money, onReview }: { d: Data; month: string; money
       {/* El porqué: sin él, el aviso solo agobia. Solo cuando empuja en el mismo sentido y pesa de verdad. */}
       {!calm && d.cause && (
         <button
-          onClick={() => openCause(d.cause!.categoryId)}
+          onClick={() => openCause([d.cause!.categoryId])}
           className="mt-2 inline-flex w-fit items-center gap-1 text-left text-sm text-ink-muted hover:text-ink"
         >
           <span>
@@ -394,7 +408,7 @@ function AllowanceBlock({ a, month, projected, money }: { a: Allowance; month: s
           ],
         ] as [string, number, string][])
       : []),
-    ...(a.setAside > 0 ? ([['Lo que apartas a ahorro', -a.setAside]] as [string, number][]) : []),
+    ...(a.setAside > 0 ? ([['Lo que apartas', -a.setAside]] as [string, number][]) : []),
   ]
   return (
     <div className="border-t border-line pt-4">
@@ -405,7 +419,9 @@ function AllowanceBlock({ a, month, projected, money }: { a: Allowance; month: s
             {a.free <= 0 ? 'Ya no te queda margen' : daily ? `${money(a.perDay).replace(/[.,]00(?=\D*$)/, '')} al día` : money(a.free)}
           </span>
           <span className="block text-xs text-ink-muted">
-            {a.free <= 0 ? `Con lo que falta por pagar y lo que apartas, faltarían ${money(-a.free)}` : `hasta ${end}, con lo fijo y el ahorro ya descontados`}
+            {a.free <= 0
+              ? `Con lo que falta por pagar y lo que apartas, faltarían ${money(-a.free)}`
+              : `hasta ${end}, con lo fijo y lo que apartas ya descontados`}
           </span>
         </span>
         <span className="flex shrink-0 items-center gap-1 text-xs text-ink-muted group-hover:text-ink">
@@ -453,6 +469,7 @@ function useReviewItems(d: Data): ReviewItem[] {
   const navigate = useUI((s) => s.navigate)
   const settings = useSettings()
   const money = (v: number) => fmtMoney(v, { currency: settings.currency, locale: settings.locale })
+  const stored = useReviewEffect(useReview())
   const items: ReviewItem[] = []
   if (unclassified > 0)
     items.push({
@@ -463,6 +480,25 @@ function useReviewItems(d: Data): ReviewItem[] {
       tone: 'info',
       onClick: () => navigate('clasificar'),
     })
+  // Lo que cuenta donde no debe cambia las cifras de toda la app: se avisa una vez, y se ve y se decide en Clasificar.
+  if (stored) {
+    const { before, after } = stored.effect
+    const moves = (k: 'expense' | 'income') => Math.abs(before[k] - after[k])
+    const k = moves('expense') >= moves('income') ? 'expense' : 'income'
+    const n = reviewCount(stored.plan)
+    if (moves(k) >= 1)
+      items.push({
+        id: 'stored',
+        icon: Scale,
+        text: `${n.toLocaleString('es-ES')} ${n === 1 ? 'movimiento no cuenta como debería' : 'movimientos no cuentan como deberían'}`,
+        detail: `${k === 'expense' ? 'Tus gastos' : 'Tus ingresos'} de los últimos 12 meses: ${money(after[k])}, no ${money(before[k])}`,
+        tone: 'warn',
+        onClick: () => {
+          useClassify.setState({ review: true })
+          navigate('clasificar')
+        },
+      })
+  }
   const over = d.budgets.filter((b) => b.ratio >= 1)
   const why = over[0] && mainConcept(d.cur, descendantIds([over[0].category.id], categories), `${d.ref.slice(0, 7)}-01`, d.ref)
   if (over.length)
@@ -627,7 +663,7 @@ function KpiRow({ d, money, locale }: { d: Data; money: MoneyFn; locale: string 
         </Kpi>
       ) : (
         <Kpi label="Gasto medio al día" value={money(d.t.expense / Math.max(1, +d.ref.slice(8, 10)))} trend={flowExpense}>
-          <span className="text-xs text-ink-muted">{d.cur.filter((m) => m.kind === 'expense').length} gastos en el mes</span>
+          <span className="text-xs text-ink-muted">{d.cur.filter((m) => m.kind === 'expense' && m.amount < 0).length} gastos en el mes</span>
         </Kpi>
       )}
     </div>
@@ -667,6 +703,7 @@ function FlowCard({ d, money }: { d: Data; money: MoneyFn }) {
 
 function TopCard({ d, month, money, locale }: { d: Data; month: string; money: MoneyFn; locale: string }) {
   const openInCity = useOpenInCity()
+  const openReturned = useOpenMovements(month)
   const max = Math.max(1e-9, ...d.top.map((r) => r.total))
   return (
     <Card className="h-full p-5">
@@ -687,7 +724,7 @@ function TopCard({ d, month, money, locale }: { d: Data; month: string; money: M
                   </span>
                   <span className="min-w-0 flex-1 truncate group-hover:text-ink">{r.name}</span>
                   <span className="font-semibold">{money(r.total)}</span>
-                  <span className="w-10 text-right text-xs text-ink-faint">{fmtPercent(r.total / Math.max(d.t.expense, 1e-9), locale)}</span>
+                  <span className="w-10 text-right text-xs text-ink-faint">{fmtPercent(d.share(r.total) ?? 0, locale)}</span>
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-surface-2">
                   <div
@@ -699,6 +736,12 @@ function TopCard({ d, month, money, locale }: { d: Data; month: string; money: M
             </li>
           ))}
         </ul>
+      )}
+      {d.returned.length > 0 && (
+        <button onClick={() => openReturned(d.returned.map((r) => r.categoryId))} className="mt-3 text-left text-xs text-ink-muted hover:text-ink">
+          Aparte, te han devuelto <b className="font-semibold text-income">{money(d.returned.reduce((a, r) => a - r.total, 0))}</b> en{' '}
+          {namesPhrase(d.returned.map((r) => r.name))}, ya restados del total.
+        </button>
       )}
     </Card>
   )

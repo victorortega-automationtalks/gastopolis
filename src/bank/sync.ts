@@ -1,10 +1,20 @@
 import { normalizeKey } from '../lib/text'
-import { cleanConcept, sameKey, sharedNotes } from '../model/concept'
+import { cleanConcept, isCardPurchase, sameKey, sharedNotes } from '../model/concept'
 import { groupKey } from '../model/classify'
 import { realCurrency } from '../model/accounts'
-import { signFor } from '../model/aggregate'
-import { classify, isBizumKey, type AutoCategory, type AutoContext } from '../model/autocat'
-import { bizumCategoryId } from '../model/bizumReview'
+import {
+  canBeRefund,
+  classify,
+  isBlank,
+  isPersonal,
+  isSomeoneElse,
+  isVagueKey,
+  vagueCategoryIds,
+  words,
+  type AutoCategory,
+  type AutoContext,
+} from '../model/autocat'
+import { REFUND_CATEGORY } from '../model/refunds'
 import type { CompiledRules } from '../model/rules'
 import type { Account, BankLink, Category, ISODate, Kind, Movement } from '../model/types'
 import type { EbSession, EbTransaction } from './enablebanking'
@@ -156,57 +166,93 @@ export interface Categorizer {
   categories: Category[]
   /** Movimientos ya guardados, para repetir la categoría que tuvo el mismo concepto. */
   history: Movement[]
-  fallback: { expense: string; income: string }
+  fallback: { expense: string; income: string; transfer?: string }
   /** Clasificación automática (catálogo de comercios y pistas de tus datos) y el id de cada categoría propuesta. */
   auto?: { ctx: AutoContext; ids: Map<string, string> }
 }
 
-/** El último movimiento clasificado de cada comercio y sentido, calculado una vez por historial. */
-const shopIndexes = new WeakMap<Movement[], Map<string, string>>()
-function shopIndex(history: Movement[], reserve: Set<string>): Map<string, string> {
-  let index = shopIndexes.get(history)
-  if (!index) {
-    index = new Map()
-    for (const m of history) {
-      const k = `${m.amount < 0 ? 'expense' : 'income'}|${groupKey(m.concept)}`
-      if (m.amount && !reserve.has(m.categoryId) && !k.endsWith('|') && !index.has(k)) index.set(k, m.id)
+/** Lo que se consulta una y otra vez del historial, calculado una vez. */
+interface Known {
+  byId: Map<string, Category>
+  /** Categorías que no enseñan nada: las de reserva y «Compras devueltas» (lo siguiente que compres ahí no está devuelto). */
+  mute: Set<string>
+  vague: Set<string>
+  /** El último movimiento clasificado de cada comercio y sentido. */
+  shops: Map<string, string>
+}
+const known = new WeakMap<Categorizer['categories'], WeakMap<Movement[], Known>>()
+function knownOf(c: Categorizer): Known {
+  let byHistory = known.get(c.categories)
+  if (!byHistory) known.set(c.categories, (byHistory = new WeakMap()))
+  let k = byHistory.get(c.history)
+  if (!k) {
+    const returned = c.categories.find((x) => x.kind === 'transfer' && normalizeKey(x.name) === normalizeKey(REFUND_CATEGORY))
+    const mute = new Set([c.fallback.expense, c.fallback.income, ...(returned ? [returned.id] : [])])
+    const shops = new Map<string, string>()
+    for (const m of c.history) {
+      if (!m.amount || mute.has(m.categoryId)) continue
+      const shop = `${m.amount < 0 ? 'out' : 'in'}|${groupKey(m.concept)}`
+      if (!shop.endsWith('|') && !shops.has(shop)) shops.set(shop, m.id)
     }
-    shopIndexes.set(history, index)
+    k = { byId: new Map(c.categories.map((x) => [x.id, x])), mute, vague: vagueCategoryIds(c.categories), shops }
+    byHistory.set(c.history, k)
   }
-  return index
+  return k
 }
 
-/** ¿La propuesta concreta algo que el historial dejaría en la categoría genérica de Bizum? */
-export const saysMore = (guess: AutoCategory, categoryId: string | undefined, categories: Category[]) =>
-  !!categoryId && !isBizumKey(guess.key) && categoryId === bizumCategoryId(categories)
+/** La categoría que tuvo ese concepto la última vez, en el sentido que se diga. */
+function fromHistory(concept: string, way: 'in' | 'out', c: Categorizer, k: Known): Category | undefined {
+  if (isBlank(concept)) return undefined
+  const key = normalizeKey(concept)
+  const fits = (m: Movement) => m.amount !== 0 && m.amount > 0 === (way === 'in') && !k.mute.has(m.categoryId)
+  // Igual, o el mismo comercio escrito de otra forma («Mercadona S.A.» y «Mercadona»): uno empieza por el otro, o se
+  // agrupan juntos en Clasificar. No basta con la primera palabra: «Madrid …» o «Paypal …» son muchos comercios. Lo que
+  // se paga a una persona cada vez es por una cosa: solo vale igual.
+  const m =
+    c.history.find((x) => x.conceptKey === key && fits(x)) ??
+    (isPersonal(concept)
+      ? undefined
+      : (c.history.find((x) => fits(x) && x.conceptKey.length >= 4 && (key.startsWith(x.conceptKey) || x.conceptKey.startsWith(key))) ??
+        c.history.find((x) => x.id === k.shops.get(`${way}|${groupKey(concept)}`))))
+  return m && k.byId.get(m.categoryId)
+}
 
 /**
- * Categoría para un movimiento nuevo: tus reglas; luego la que tuvo ese concepto (con el mismo sentido) si la elegiste
- * tú o el catálogo, no si se quedó «sin clasificar»; luego la clasificación automática; y si no, «sin clasificar».
+ * De dónde sale la categoría de un movimiento nuevo, de más a menos fiable:
+ * 1. Tus reglas.
+ * 2. La que tuvo ese concepto en el mismo sentido, si concreta algo: «Bizum enviados» no dice en qué, y si el concepto sí
+ *    lo dice, vale más. Un traspaso heredado no vale para una compra (alguno se emparejó mal por tener el mismo importe).
+ * 3. Si entra dinero de un comercio, donde fueron sus compras: es una devolución y resta de ahí.
+ * 4. La clasificación automática.
  */
-export function categorize(d: Draft, c: Categorizer): Category {
-  const byId = new Map(c.categories.map((x) => [x.id, x]))
-  const sign: Kind = d.amount < 0 ? 'expense' : 'income'
-  const fits = (cat?: Category) => !!cat && (cat.kind === sign || cat.kind === 'transfer')
-  const byRule = byId.get(c.rules.categoryFor(d.concept, sign, d.amount) ?? '')
-  if (fits(byRule)) return byRule!
-  const key = normalizeKey(d.concept)
-  const reserve = new Set([c.fallback.expense, c.fallback.income])
-  const sameSign = (m: Movement) => Math.sign(m.amount) === Math.sign(d.amount) && !reserve.has(m.categoryId)
-  // Igual, o el mismo comercio escrito de otra forma («Mercadona S.A.» y «Mercadona»): uno empieza por el otro, o se
-  // agrupan juntos en Clasificar. No basta con la primera palabra: «Madrid …» o «Paypal …» son muchos comercios.
-  const prev =
-    c.history.find((m) => m.conceptKey === key && sameSign(m)) ??
-    c.history.find((m) => sameSign(m) && m.conceptKey.length >= 4 && (key.startsWith(m.conceptKey) || m.conceptKey.startsWith(key))) ??
-    c.history.find((m) => m.id === shopIndex(c.history, reserve).get(`${sign}|${groupKey(d.concept)}`))
-  const byHistory = byId.get(prev?.categoryId ?? '')
+function decide(d: Pick<Draft, 'concept' | 'amount'>, c: Categorizer): { category?: Category; auto?: AutoCategory } {
+  const k = knownOf(c)
+  const way = d.amount < 0 ? 'out' : 'in'
+  const sign: Kind = way === 'out' ? 'expense' : 'income'
+  const byRule = k.byId.get(c.rules.categoryFor(d.concept, sign, d.amount) ?? '')
+  if (byRule) return { category: byRule }
   const guess = c.auto && classify(d, c.auto.ctx)
-  const byAuto = guess && byId.get(c.auto!.ids.get(guess.key) ?? '')
-  // «Bizum enviados» no dice en qué: si el concepto sí lo dice, vale más que lo que tuvo otro Bizum.
-  if (guess && saysMore(guess, byHistory?.id, c.categories) && fits(byAuto)) return byAuto!
-  if (fits(byHistory)) return byHistory!
-  if (fits(byAuto)) return byAuto!
-  return byId.get(c.fallback[sign])!
+  const found = fromHistory(d.concept, way, c, k)
+  // De una compra nunca sale un ingreso; lo que entra sí puede ir a un gasto (resta de él).
+  const fits = !!found && (way === 'in' || found.kind !== 'income')
+  const doubtful = found?.id === c.fallback.transfer && (guess ? guess.kind === 'expense' : isCardPurchase(d.concept))
+  const past = fits && !doubtful ? found : undefined
+  if (past && !k.vague.has(past.id)) return { category: past }
+  if (canBeRefund(d) && !isPersonal(d.concept) && (!guess || guess.kind === 'expense')) {
+    const shop = k.byId.get(c.rules.categoryFor(d.concept, 'expense', -d.amount) ?? '') ?? fromHistory(d.concept, 'out', c, k)
+    if (shop?.kind === 'expense') return { category: shop }
+  }
+  return { category: past, auto: guess && !(past && isVagueKey(guess.key)) ? guess : undefined }
+}
+
+/** La categoría automática que hace falta para un movimiento, si es la que le va a tocar (para crear solo las que se usan). */
+export const wantedAuto = (d: Draft, c: Categorizer): AutoCategory | undefined => decide(d, c).auto
+
+/** Categoría para un movimiento nuevo; si nada la dice, «sin clasificar». */
+export function categorize(d: Draft, c: Categorizer): Category {
+  const { byId } = knownOf(c)
+  const { category, auto } = decide(d, c)
+  return byId.get((auto && c.auto?.ids.get(auto.key)) ?? '') ?? category ?? byId.get(d.amount < 0 ? c.fallback.expense : c.fallback.income)!
 }
 
 const withNote = (note: string | undefined, raw?: string) => (note ? { notes: note, bankText: raw } : { notes: raw })
@@ -268,7 +314,8 @@ export function reconcile(
     plan.added.push({
       id: '',
       date: d.date,
-      amount: c.kind === 'transfer' ? d.amount : signFor(c.kind, d.amount),
+      // El signo es el del banco: lo que entra en una categoría de gasto es dinero devuelto, y resta.
+      amount: d.amount,
       kind: c.kind,
       concept: d.concept,
       conceptKey: normalizeKey(d.concept),
@@ -285,32 +332,59 @@ export function reconcile(
   return plan
 }
 
+type Mover = Pick<Movement, 'id' | 'date' | 'amount' | 'accountId' | 'kind' | 'concept' | 'notes' | 'bankText'>
+/** Palabras de un movimiento entre cuentas, aunque no digan de quién. */
+const MOVED = / (?:transferencias?|transf|transfer|trf|traspasos?|recarga|top up) /
+
 /**
  * Traspasos entre tus propias cuentas (sale de una, entra en otra el mismo importe en ±3 días): si no, contarían como
- * gasto y como ingreso. Devuelve las parejas de ids que hay que pasar a la categoría de traspasos.
+ * gasto y como ingreso. Que coincida el importe no basta (pagas 50 € y ese día te mandan un Bizum de 50): tiene que
+ * parecer un traspaso por alguno de los dos lados, y ninguno puede ser una compra, un Bizum o un pago a otra persona.
+ * Devuelve las parejas de ids; el lado que ya era una transferencia se queda en su categoría.
  */
-export function internalTransfers(
-  movements: Pick<Movement, 'id' | 'date' | 'amount' | 'accountId' | 'kind' | 'source'>[],
-  bankAccounts: Set<string>,
-): [string, string][] {
-  const outs = movements.filter((m) => m.amount < 0 && m.kind !== 'transfer' && m.accountId && bankAccounts.has(m.accountId))
-  const ins = movements.filter((m) => m.amount > 0 && m.kind !== 'transfer' && m.accountId && bankAccounts.has(m.accountId))
+export function internalTransfers(movements: Mover[], bankAccounts: Set<string>, ctx: AutoContext): [string, string][] {
+  const mine = movements.filter((m) => m.amount && m.accountId && bankAccounts.has(m.accountId))
+  const ins = new Map<number, Mover[]>()
+  for (const m of mine) {
+    if (m.amount < 0) continue
+    const k = Math.round(m.amount * 100)
+    const list = ins.get(k)
+    if (list) list.push(m)
+    else ins.set(k, [m])
+  }
+  const looks = new Map<string, 'own' | 'other' | undefined>()
+  /** ¿Parece un traspaso, parece otra cosa, o no se sabe? */
+  const lookOf = (m: Mover) => {
+    if (!looks.has(m.id)) {
+      const guess = classify(m, ctx)
+      const other = guess ? guess.kind !== 'transfer' : isPersonal(m.concept) || isCardPurchase(m.concept) || isSomeoneElse(m.concept, ctx)
+      looks.set(m.id, other ? 'other' : guess || MOVED.test(words(`${m.concept} ${m.bankText ?? m.notes ?? ''}`)) ? 'own' : undefined)
+    }
+    return looks.get(m.id)
+  }
+  const gap = (a: Mover, b: Mover) => Math.abs(toMs(a.date) - toMs(b.date))
   const used = new Set<string>()
   const pairs: [string, string][] = []
-  for (const o of outs) {
-    const match = ins.find(
-      (i) =>
-        !used.has(i.id) &&
-        i.accountId !== o.accountId &&
-        Math.round(i.amount * 100) === -Math.round(o.amount * 100) &&
-        Math.abs(toMs(i.date) - toMs(o.date)) <= 3 * DAY,
-    )
-    if (match) {
-      used.add(match.id)
-      pairs.push([o.id, match.id])
-    }
+  for (const o of mine) {
+    if (o.amount >= 0) continue
+    const near = (ins.get(Math.round(-o.amount * 100)) ?? []).filter((i) => !used.has(i.id) && i.accountId !== o.accountId && gap(i, o) <= 3 * DAY)
+    if (!near.length || lookOf(o) === 'other') continue
+    const match = near
+      .filter((i) => lookOf(i) !== 'other' && (lookOf(o) || lookOf(i) || sameWords(o.concept, i.concept)))
+      .sort((a, b) => gap(a, o) - gap(b, o))[0]
+    if (!match) continue
+    used.add(match.id)
+    if (o.kind !== 'transfer' || match.kind !== 'transfer') pairs.push([o.id, match.id])
   }
   return pairs
+}
+
+/** El mismo concepto en los dos lados, o el mismo nombre escrito de dos formas. */
+function sameWords(a: string, b: string): boolean {
+  if (normalizeKey(a) === normalizeKey(b)) return true
+  const long = (s: string) => new Set(words(s).match(/[a-zñ]{3,}/g))
+  const other = long(b)
+  return [...long(a)].filter((w) => other.has(w)).length >= 2
 }
 
 // ── Conectar ─────────────────────────────────────────────────────────────────

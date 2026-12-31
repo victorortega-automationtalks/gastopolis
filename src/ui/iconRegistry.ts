@@ -49,6 +49,7 @@ import {
   TreePalm,
   TrendingUp,
   Tv,
+  Undo2,
   Users,
   UtensilsCrossed,
   Wallet,
@@ -114,5 +115,6 @@ export const CATEGORY_ICONS: Record<string, LucideIcon> = {
   TrendingUp,
   Bitcoin,
   ArrowLeftRight,
+  Undo2,
   CircleDashed,
 }

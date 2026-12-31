@@ -108,9 +108,12 @@ export const H_MIN = 0.6
 export const H_MAX = 30
 export const PLINTH_H = 0.35
 
+/** Lo que tiene solar: donde ha vuelto más de lo que salió no hay nada que construir. */
+const standing = (node: CityNode) => (node.children ?? []).filter((c) => c.value > 0)
+
 function wrap(node: CityNode, depth: number): Wrap {
-  if (depth === 0 || !node.children?.length) return { node }
-  return { node, children: node.children.map((c) => wrap(c, depth - 1)) }
+  const children = depth > 0 ? standing(node) : []
+  return children.length ? { node, children: children.map((c) => wrap(c, depth - 1)) } : { node }
 }
 
 /**

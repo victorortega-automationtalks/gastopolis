@@ -59,7 +59,7 @@ export function monthProjection(movements: Movement[], today: ISODate): MonthPro
 
 /** Días seguidos sin gastos hasta hoy (0 si hoy ya hubo alguno). */
 export function noSpendStreak(movements: Movement[], today: ISODate): number {
-  const spendDays = new Set(movements.filter((m) => m.kind === 'expense' && m.date <= today).map((m) => m.date))
+  const spendDays = new Set(movements.filter((m) => m.kind === 'expense' && m.amount < 0 && m.date <= today).map((m) => m.date))
   if (!spendDays.size) return 0
   const first = [...spendDays].sort()[0]
   let n = 0

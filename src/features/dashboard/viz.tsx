@@ -51,7 +51,7 @@ export function Meter({ ratio, pace, label }: { ratio: number; pace?: number; la
       aria-valuemax={100}
       aria-label={label}
     >
-      <div className={clsx('h-full rounded-full transition-[width] duration-500', tone)} style={{ width: `${Math.min(100, ratio * 100)}%` }} />
+      <div className={clsx('h-full rounded-full transition-[width] duration-500', tone)} style={{ width: `${Math.max(0, Math.min(100, ratio * 100))}%` }} />
       {/* Marca de «dónde deberías ir» a estas alturas del mes. */}
       {pace != null && pace < 1 && (
         <div className="absolute inset-y-0 w-0.5 bg-ink/60" style={{ left: `${pace * 100}%` }} title="Ritmo esperado a día de hoy" />

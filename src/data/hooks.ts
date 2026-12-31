@@ -5,6 +5,7 @@ import { applyFilters } from '../model/aggregate'
 import { DEFAULT_SETTINGS } from '../model/defaults'
 import { bookMovements } from '../model/payday'
 import { today } from '../model/period'
+import { keptIn } from '../model/review'
 import { isPending } from '../model/classify'
 import type { Account, Category, ClassifiedEntry, Goal, LeakDecision, Movement, Rule, Scenario, Settings } from '../model/types'
 import { useUI } from '../store/ui'
@@ -111,10 +112,10 @@ export function useClassified(): ClassifiedEntry[] {
   return useLiveQuery(queries.classifiedNewestFirst, []) ?? EMPTY_H
 }
 
-/** Movimientos que se han dejado en «Bizum enviados» a propósito (undefined mientras carga). */
-export function useBizumKept(bizumId?: string): Set<string> | undefined {
+/** Movimientos que se han dejado donde están a propósito (undefined mientras carga: aún no se sabe qué está decidido). */
+export function useReviewKept(categories: Category[]): Set<string> | undefined {
   const history = useLiveQuery(queries.classifiedNewestFirst, [])
-  return useMemo(() => history && new Set(history.filter((e) => e.categoryId === bizumId).flatMap((e) => e.items.map((x) => x.id))), [history, bizumId])
+  return useMemo(() => history && keptIn(history, categories), [history, categories])
 }
 
 /** La credencial de Enable Banking (undefined si no hay; null mientras carga). */

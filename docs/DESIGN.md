@@ -26,7 +26,7 @@ Settings { currency, locale, fiscalYearStart, theme, quality }
 ```
 
 - **Signo:** gastos en negativo, ingresos en positivo. Las transferencias conservan el suyo (negativo = se aparta dinero a ahorro/inversión).
-- **El tipo vive en la categoría.** `Movement.kind` es una copia para indexar; cambiar el tipo de una categoría ajusta sus movimientos y su signo.
+- **El tipo vive en la categoría.** `Movement.kind` es una copia para indexar; cambiar el tipo de una categoría ajusta sus movimientos. El signo dice si el dinero salió o entró: lo del banco no se toca nunca, y un positivo en una categoría de gasto es dinero que vuelve y resta.
 - **Transferencias:** «Ahorro» o «Cryptos» aparecen en el Excel como gasto *y* como ingreso. Son dinero que cambia de bolsillo: no deben inflar gastos ni ingresos. El importador las detecta por nombre y el usuario puede corregirlo.
 - **Categorías por (tipo, nombre):** «Otros» de gastos y «Otros» de ingresos son categorías distintas.
 
@@ -93,7 +93,7 @@ Motor determinista → `Leak { type, severity, yearlyCost, evidence[], status }`
 **Implementación:** `model/leaks.ts`, puro y con ids estables para que las decisiones (la uso / la cancelo / ignorar, en la tabla `decisions`) sobrevivan a cada nuevo análisis. Solo son suscripciones las cuotas **fijas** de hasta 60 €/mes: un recibo que varía cada mes (luz, agua) no se olvida. El gasto hormiga no cuenta las cuotas. Umbrales del gasto hormiga y de los duplicados en Ajustes. Los duplicados se pueden borrar desde la propia fuga, con deshacer.
 
 ### Reglas y alta rápida (fase 4)
-Reglas «el concepto contiene / es / cumple la expresión → categoría», con prioridad (gana la primera) y aplicables a lo que ya hay. Respetan el tipo y el signo: una regla de gasto no convierte un ingreso. Se usan al importar y al apuntar a mano; al corregir la categoría de un concepto se ofrece «Siempre así» en el aviso. El alta rápida sugiere la categoría por regla y luego por historial, con atajos a los conceptos más usados.
+Reglas «el concepto contiene (por palabras: «uber» no está en «Tuberías») / es / cumple la expresión → categoría», con prioridad (gana la primera) y aplicables a lo que ya hay. Respetan el tipo y el signo: una regla de gasto no convierte un ingreso. Se usan al importar y al apuntar a mano; al corregir la categoría de un concepto se ofrece «Siempre así» en el aviso. El alta rápida sugiere la categoría por regla y luego por historial, con atajos a los conceptos más usados.
 
 ### Laboratorio de decisiones (fase 5)
 Palancas (recortar o topar una categoría, cancelar un recurrente, cambio de ingresos, gasto puntual, aportación a objetivo, rentabilidad con interés compuesto, inflación) contra una línea base de tu media real. Proyección a 1/3/5/10 años, «llegas a Vivienda 14 meses antes», escenarios guardados y comparables. Escena 3D «Horizonte»: las proyecciones como cintas que atraviesan los pórticos de los objetivos.

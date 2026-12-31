@@ -2,12 +2,11 @@ import clsx from 'clsx'
 import { ArrowRight, ChevronDown, Search, Split } from 'lucide-react'
 import { useDeferredValue, useMemo, useState } from 'react'
 import { useCategories, useRawMovements } from '../../data/hooks'
-import { moveToCategory, splitCategory, undoCategoryChange } from '../../data/repo'
+import { canMoveTo, moveToCategory, splitCategory, undoCategoryChange } from '../../data/repo'
 import { normalizeKey } from '../../lib/text'
 import { splitGroups, type SplitGroup } from '../../model/categoryOps'
 import type { CatStats } from '../../model/categoryStats'
 import { userNote } from '../../model/concept'
-import { ruleAppliesTo } from '../../model/rules'
 import { fmtDate } from '../../model/format'
 import type { Category, Kind, Movement } from '../../model/types'
 import { useUI } from '../../store/ui'
@@ -58,10 +57,8 @@ export function SplitDialog({ kind, stats, onClose }: { kind: Kind; stats: Map<s
     : !isNew
       ? !target
         ? 'Elige a qué categoría pasan.'
-        : moved.some((m) => !ruleAppliesTo(target.kind, m.kind, m.amount))
-          ? target.kind === 'expense'
-            ? 'A una categoría de gasto solo puede pasar dinero que sale.'
-            : 'A una categoría de ingreso solo puede pasar dinero que entra.'
+        : moved.some((m) => !canMoveTo(target.kind, m.amount))
+          ? 'A una categoría de ingreso solo puede pasar dinero que entra.'
           : ''
       : !stay
         ? `Deja algo en «${cat?.name}»: para llevártelo todo, basta con cambiarle el nombre.`
@@ -70,6 +67,10 @@ export function SplitDialog({ kind, stats, onClose }: { kind: Kind; stats: Map<s
           : taken
             ? `Ya tienes una categoría «${name.trim()}».`
             : ''
+
+  // Lo que entra puede ir a cualquier tipo; lo que sale, nunca a un ingreso.
+  const kinds = [kind, ...(['expense', 'income', 'transfer'] as const).filter((k) => k !== kind && (k !== 'income' || own.some((m) => m.amount > 0)))]
+  const nets = !isNew && target?.kind === 'expense' && kind !== 'expense' && moved.some((m) => m.amount > 0)
 
   const set = (ms: Movement[], on: boolean) =>
     setMoving((old) => {
@@ -116,7 +117,7 @@ export function SplitDialog({ kind, stats, onClose }: { kind: Kind; stats: Map<s
         <>
           {cat && (
             <span className="mr-auto text-xs text-ink-muted" aria-live="polite">
-              {missing}
+              {missing || (nets && `Lo que entró resta de lo gastado en «${target.name}».`)}
             </span>
           )}
           <Button variant="ghost" onClick={cat ? () => pick(null) : onClose}>
@@ -159,7 +160,7 @@ export function SplitDialog({ kind, stats, onClose }: { kind: Kind; stats: Map<s
                   <CategorySelect
                     value={to}
                     onChange={setTo}
-                    kinds={kind === 'transfer' ? ['transfer', 'expense', 'income'] : [kind, 'transfer']}
+                    kinds={kinds}
                     exclude={[cat.id]}
                     placeholder="Elige categoría…"
                     aria-label="Categoría a la que pasan"

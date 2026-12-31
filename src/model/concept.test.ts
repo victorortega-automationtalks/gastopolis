@@ -6,7 +6,7 @@ const mv = (id: string, concept: string, amount: number, date: string, notes?: s
 describe('conceptos', () => {
   it('nombre corto: sin la ciudad ni los códigos que pega el banco', () => {
     expect(displayName('Zurba Bazar \\cuenca De Cu\\es2512041330')).toBe('Zurba Bazar')
-    expect(displayName('Zurba**1271* Dublin 0000')).toBe('Zurba Dublin')
+    expect(displayName('Zurba**1234* Dublin 0000')).toBe('Zurba Dublin')
     expect(displayName('Paypal *tienda2024')).toBe('Paypal tienda2024')
     expect(displayName('Plan 2 familiar')).toBe('Plan 2 familiar')
     // Si no quedara nada que leer, el texto tal cual.

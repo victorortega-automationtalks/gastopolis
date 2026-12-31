@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { reserveCategoryIds } from '../../data/repo'
 import { findCategory } from '../../model/autocat'
-import { fitOptions, type CategoryOption, type ClassifyRow, type Popular } from '../../model/classify'
+import { fitOptions, kindsFor, type CategoryOption, type ClassifyRow, type Popular } from '../../model/classify'
 import type { Category } from '../../model/types'
 import { optionGrid } from './grid'
 import type { Choices } from './Row'
@@ -30,7 +30,7 @@ export function useChoices({
     const option = (c: Category): CategoryOption => ({ categoryId: c.id, name: c.name })
     const side = (kind: ClassifyRow['kind']) => ({
       popular: popular[kind].flatMap((id) => live.get(id) ?? []).map(option),
-      fresh: categories.filter((c) => !known.has(c.id) && (c.kind === kind || c.kind === 'transfer')).map(option),
+      fresh: categories.filter((c) => !known.has(c.id) && kindsFor(kind).includes(c.kind)).map(option),
     })
     return { expense: side('expense'), income: side('income') }
   }, [categories, popular])

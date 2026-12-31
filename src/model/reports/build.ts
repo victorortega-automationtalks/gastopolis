@@ -1,4 +1,5 @@
-import { dataBounds, descendantIds, totals } from '../aggregate'
+import { dataBounds, descendantIds, isReturned, shareOf, totals, weigh } from '../aggregate'
+import { userNote } from '../concept'
 import { fmtDate, fmtMoney, fmtMonth, fmtPercent, savingsPhrase } from '../format'
 import { GOAL_STATUS_LABEL, goalProgress } from '../goals'
 import { dataAsOf } from '../insights'
@@ -8,7 +9,8 @@ import { shownDate } from '../payday'
 import { monthKey, resolvePeriod, type Period } from '../period'
 import { CADENCE_LABEL, detectRecurring } from '../recurring'
 import { monthRange, rootIndex } from '../series'
-import type { Category, Goal, ISODate, Kind, LeakDecision, LeakStatus, Movement, Scenario, Settings } from '../types'
+import { asideOf, asidePhrase } from '../transfers'
+import type { Account, Category, Goal, ISODate, Kind, LeakDecision, LeakStatus, Movement, Scenario, Settings } from '../types'
 import type { Cell, Column, ColumnsSection, Kpi, RankingSection, ReportDoc, ReportId, Section, TableSection } from './types'
 
 /** Colores de los informes (fondo blanco, como el tema claro). */
@@ -17,6 +19,7 @@ export const REPORT_COLOR = { income: '#059669', expense: '#e11d48', transfer: '
 export interface ReportInput {
   movements: Movement[]
   categories: Category[]
+  accounts: Account[]
   goals: Goal[]
   decisions: LeakDecision[]
   scenarios: Scenario[]
@@ -56,6 +59,8 @@ interface Ctx {
 }
 
 const KIND_LABEL: Record<Kind, string> = { expense: 'Gasto', income: 'Ingreso', transfer: 'Transferencia' }
+/** Lo que vuelve lleva el signo contrario a lo suyo: con su nombre, para que no parezca un error. */
+const kindOf = (m: Movement) => (isReturned(m) ? 'Gasto devuelto' : m.kind === 'income' && m.amount < 0 ? 'Ingreso devuelto' : KIND_LABEL[m.kind])
 const LEAK_STATUS: Record<LeakStatus, string> = { kept: 'La uso / es correcto', cancel: 'Para cancelar', ignored: 'Ignorada' }
 const SEVERITY = { high: 'Alta', medium: 'Media', low: 'Baja' }
 const NO_CAT = 'Sin categoría'
@@ -63,7 +68,6 @@ const GREY = '#8b8fa8'
 
 const col = (label: string, type: Column['type'] = 'money'): Column => ({ label, type })
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
-const abs = (m: Movement) => Math.abs(m.amount)
 
 function prepare(input: ReportInput): Ctx {
   const { movements, categories, settings } = input
@@ -128,17 +132,23 @@ function byRoot(c: Ctx, ms: Movement[], kind: Kind): { id: string; name: string;
       row = { id, name: cat?.name ?? NO_CAT, color: cat?.color ?? GREY, total: 0, count: 0 }
       acc.set(id, row)
     }
-    row.total += kind === 'transfer' ? -m.amount : abs(m)
+    row.total += kind === 'transfer' ? -m.amount : weigh(m)
     row.count++
   }
   return [...acc.values()].sort((a, b) => b.total - a.total)
 }
 
-/** Importe por tramo (mes, trimestre o año) de un tipo; en positivo. */
+/** Lo que pesa cada categoría de gasto, para dibujarlo: donde ha vuelto más de lo que salió no hay barra. */
+const spending = (c: Ctx) =>
+  byRoot(c, c.scoped, 'expense')
+    .filter((r) => r.total > 0)
+    .map((r) => ({ label: r.name, value: r.total, color: r.color }))
+
+/** Importe por tramo (mes, trimestre o año) de un tipo; en positivo, y restando lo devuelto. */
 function perBucket(c: Ctx, ms: Movement[], pick: (m: Movement) => boolean): number[] {
   const idx = new Map(c.buckets.map((k, i) => [k, i]))
   const out = c.buckets.map(() => 0)
-  for (const m of ms) if (pick(m)) out[idx.get(c.bucketOf(m.date))!] += abs(m)
+  for (const m of ms) if (pick(m)) out[idx.get(c.bucketOf(m.date))!] += weigh(m)
   return out
 }
 
@@ -155,17 +165,23 @@ function flowChart(c: Ctx): ColumnsSection {
   }
 }
 
+/** Una categoría de gasto en negativo no se explica sola. */
+const backNote = (kind: Kind, rows: { total: number }[]) =>
+  kind === 'expense' && rows.some((r) => r.total < 0) ? 'En negativo, donde te han devuelto más de lo que salió: ya está restado del total.' : undefined
+
 function rootTable(c: Ctx, kind: Kind, title: string): TableSection | null {
   const rows = byRoot(c, c.scoped, kind)
   if (!rows.length) return null
   const total = sum(rows.map((r) => r.total))
+  const share = shareOf(rows.map((r) => r.total))
   return {
     kind: 'table',
     title,
     columns: [col('Categoría', 'text'), col(kind === 'transfer' ? 'Apartado (neto)' : 'Importe'), col('% del total', 'percent'), col('Movimientos', 'int')],
-    rows: rows.map((r) => [r.name, r.total, total ? r.total / total : null, r.count]),
+    rows: rows.map((r) => [r.name, r.total, share(r.total), r.count]),
     colors: rows.map((r) => r.color),
-    total: ['Total', total, total ? 1 : null, sum(rows.map((r) => r.count))],
+    total: ['Total', total, total > 0 ? 1 : null, sum(rows.map((r) => r.count))],
+    note: backNote(kind, rows),
   }
 }
 
@@ -177,10 +193,11 @@ function summary(c: Ctx): ReportDoc {
   const t = totals(c.scoped)
   const { locale } = c.input.settings
   const expenses = c.scoped.filter((m) => m.kind === 'expense')
-  const biggest = expenses.reduce<Movement | null>((min, m) => (!min || m.amount < min.amount ? m : min), null)
+  const biggest = expenses.reduce<Movement | null>((min, m) => (m.amount < (min?.amount ?? 0) ? m : min), null)
+  const back = sum(expenses.filter(isReturned).map((m) => m.amount))
   const kpis: Kpi[] = [
     { label: 'Ingresos', value: t.income, type: 'money', tone: 'income' },
-    { label: 'Gastos', value: t.expense, type: 'money', tone: 'expense' },
+    { label: 'Gastos', value: t.expense, type: 'money', tone: 'expense', sub: back > 0 ? `Ya restados ${c.money(back)} que te han devuelto` : undefined },
     {
       label: 'Balance',
       value: t.net,
@@ -188,18 +205,20 @@ function summary(c: Ctx): ReportDoc {
       tone: t.net >= 0 ? 'income' : 'expense',
       sub: t.savingsRate != null ? savingsPhrase(t.savingsRate, locale) : 'Sin ingresos en el periodo',
     },
-    t.transfer <= 0
-      ? { label: 'Apartado a ahorro/inversión', value: -t.transfer, type: 'money', tone: 'transfer' }
-      : { label: 'Retirado de ahorro', value: t.transfer, type: 'money', tone: 'transfer' },
+    {
+      label: t.transfer <= 0 ? 'Apartado' : 'Retirado',
+      value: Math.abs(t.transfer),
+      type: 'money',
+      tone: 'transfer',
+      sub: asidePhrase(asideOf(c.scoped, c.input.categories), c.money),
+    },
     { label: 'Gasto medio al mes', value: t.expense / Math.max(1, c.months.length), type: 'money', sub: `${c.months.length} meses` },
     { label: 'Movimientos', value: t.count, type: 'int', sub: biggest ? `Mayor gasto: ${biggest.concept}, ${c.money(-biggest.amount)}` : undefined },
   ]
   const top: RankingSection = {
     kind: 'ranking',
     title: 'En qué se va el dinero',
-    items: byRoot(c, c.scoped, 'expense')
-      .slice(0, 10)
-      .map((r) => ({ label: r.name, value: r.total, color: r.color })),
+    items: spending(c).slice(0, 10),
   }
   const sections: Section[] = [{ kind: 'kpis', items: kpis }, flowChart(c)]
   if (top.items.length) sections.push(top)
@@ -272,12 +291,13 @@ function categories(c: Ctx): ReportDoc {
       const r = c.root(m.categoryId)
       const map = leaves.get(r) ?? new Map()
       const leaf = map.get(m.categoryId) ?? { total: 0, count: 0 }
-      leaf.total += kind === 'transfer' ? -m.amount : abs(m)
+      leaf.total += kind === 'transfer' ? -m.amount : weigh(m)
       leaf.count++
       map.set(m.categoryId, leaf)
       leaves.set(r, map)
     }
     const total = sum(roots.map((r) => r.total))
+    const share = shareOf(roots.map((r) => r.total))
     const budgets = kind === 'expense' && c.input.categories.some((x) => x.kind === 'expense' && x.budgetMonthly)
     const columns = [col('Categoría', 'text'), col('Importe'), col('% del total', 'percent'), col('Movimientos', 'int'), col('Media al mes')]
     if (budgets) columns.push(col('Presupuesto al mes'), col('Margen al mes'))
@@ -286,7 +306,7 @@ function categories(c: Ctx): ReportDoc {
     const indent: boolean[] = []
     const line = (name: string, cat: Category | undefined, v: { total: number; count: number }, sub: boolean) => {
       const avg = v.total / nMonths
-      const row: Cell[] = [name, v.total, total ? v.total / total : null, v.count, avg]
+      const row: Cell[] = [name, v.total, share(v.total), v.count, avg]
       if (budgets) row.push(cat?.budgetMonthly ?? null, cat?.budgetMonthly ? cat.budgetMonthly - avg : null)
       rows.push(row)
       colors.push(sub ? null : (cat?.color ?? GREY))
@@ -298,18 +318,13 @@ function categories(c: Ctx): ReportDoc {
       if (children.length > 1 || (children.length === 1 && children[0][0] !== r.id))
         for (const [id, v] of children) line(id === r.id ? 'Sin subcategoría' : (c.cat(id)?.name ?? NO_CAT), c.cat(id), v, true)
     }
-    const totalRow: Cell[] = ['Total', total, total ? 1 : null, sum(roots.map((r) => r.count)), total / nMonths]
+    const totalRow: Cell[] = ['Total', total, total > 0 ? 1 : null, sum(roots.map((r) => r.count)), total / nMonths]
     if (budgets) totalRow.push(null, null)
-    const note = budgets ? 'Margen al mes = presupuesto − media (negativo: gastas más de lo presupuestado).' : undefined
+    const note = [budgets && 'Margen al mes = presupuesto − media (negativo: gastas más de lo presupuestado).', backNote(kind, roots)].filter(Boolean).join(' ')
     sections.push({ kind: 'table', title: label, columns, rows, colors, indent, total: totalRow, note })
   }
-  const rank = byRoot(c, c.scoped, 'expense')
-  if (rank.length)
-    sections.unshift({
-      kind: 'ranking',
-      title: 'Gastos por categoría',
-      items: rank.slice(0, 12).map((r) => ({ label: r.name, value: r.total, color: r.color })),
-    })
+  const rank = spending(c)
+  if (rank.length) sections.unshift({ kind: 'ranking', title: 'Gastos por categoría', items: rank.slice(0, 12) })
   return { id: 'categories', title, period: c.period, sections }
 }
 
@@ -326,7 +341,7 @@ function matrix(c: Ctx): ReportDoc {
     const roots = byRoot(c, c.scoped, kind)
     if (!roots.length) continue
     const values = new Map(roots.map((r) => [r.id, c.buckets.map(() => 0)]))
-    for (const m of c.scoped) if (m.kind === kind) values.get(c.root(m.categoryId))![idx.get(c.bucketOf(m.date))!] += abs(m)
+    for (const m of c.scoped) if (m.kind === kind) values.get(c.root(m.categoryId))![idx.get(c.bucketOf(m.date))!] += weigh(m)
     const totalsByBucket = c.buckets.map((_, i) => sum(roots.map((r) => values.get(r.id)![i])))
     sections.push({
       kind: 'table',
@@ -352,10 +367,10 @@ function concepts(c: Ctx): ReportDoc {
     for (const m of c.scoped) {
       if (m.kind !== kind) continue
       const g = groups.get(m.conceptKey)
-      if (!g) groups.set(m.conceptKey, { concept: m.concept, categoryId: m.categoryId, last: m.date, count: 1, total: abs(m) })
+      if (!g) groups.set(m.conceptKey, { concept: m.concept, categoryId: m.categoryId, last: m.date, count: 1, total: weigh(m) })
       else {
         g.count++
-        g.total += abs(m)
+        g.total += weigh(m)
         if (m.date >= g.last) Object.assign(g, { last: m.date, concept: m.concept, categoryId: m.categoryId })
       }
     }
@@ -379,6 +394,13 @@ function movementsList(c: Ctx): ReportDoc {
   const kinds = new Set(c.input.kinds)
   const ms = c.scoped.filter((m) => kinds.has(m.kind)).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
   if (!ms.length) return empty(c, 'movements', title)
+  const account = new Map(c.input.accounts.map((a) => [a.id, a.name]))
+  const accountOf = (m: Movement) => (m.accountId && account.get(m.accountId)) || ''
+  // La cuenta, solo si alguno la tiene: si no, sería una columna vacía.
+  const at = <T>(v: T): T[] => (ms.some(accountOf) ? [v] : [])
+  // Las notas, solo las tuyas: el texto del banco ya es el concepto, y repetido deja sin sitio a lo demás.
+  const noted = ms.some(userNote)
+  const note = <T>(v: T): T[] => (noted ? [v] : [])
   return {
     id: 'movements',
     title,
@@ -387,10 +409,26 @@ function movementsList(c: Ctx): ReportDoc {
       {
         kind: 'table',
         title: `${ms.length.toLocaleString('es-ES')} movimientos`,
-        columns: [col('Fecha', 'date'), col('Concepto', 'text'), col('Categoría', 'text'), col('Tipo', 'text'), col('Importe'), col('Notas', 'text')],
-        rows: ms.map((m) => [shownDate(m), m.concept, c.cat(m.categoryId)?.name ?? NO_CAT, KIND_LABEL[m.kind], m.amount, m.notes ?? '']),
+        columns: [
+          col('Fecha', 'date'),
+          col('Concepto', 'text'),
+          col('Categoría', 'text'),
+          col('Tipo', 'text'),
+          col('Importe'),
+          ...at(col('Cuenta', 'text')),
+          ...note(col('Notas', 'text')),
+        ],
+        rows: ms.map((m) => [
+          shownDate(m),
+          m.concept,
+          c.cat(m.categoryId)?.name ?? NO_CAT,
+          kindOf(m),
+          m.amount,
+          ...at(accountOf(m)),
+          ...note(userNote(m) ?? ''),
+        ]),
         colors: ms.map((m) => c.cat(c.root(m.categoryId))?.color ?? GREY),
-        total: ['Total', null, null, null, sum(ms.map((m) => m.amount)), null],
+        total: ['Total', null, null, null, sum(ms.map((m) => m.amount)), ...at(null), ...note(null)],
       },
     ],
   }
@@ -408,7 +446,7 @@ function budgets(c: Ctx): ReportDoc {
   for (const cat of withBudget) {
     const ids = descendantIds([cat.id], c.input.categories)
     const perMonth = c.months.map(() => 0)
-    for (const m of c.scoped) if (m.kind === 'expense' && ids.has(m.categoryId)) perMonth[idx.get(monthKey(m.date))!] += abs(m)
+    for (const m of c.scoped) if (m.kind === 'expense' && ids.has(m.categoryId)) perMonth[idx.get(monthKey(m.date))!] += weigh(m)
     const spent = sum(perMonth)
     const budget = cat.budgetMonthly! * c.months.length
     const overMonths = perMonth.filter((v) => v > cat.budgetMonthly!).length

@@ -2,7 +2,7 @@ import clsx from 'clsx'
 import { Building2, ChevronRight, ChevronUp, Crosshair, Home, LayoutGrid, MousePointerClick, Play, SlidersHorizontal } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useCategories, useCategoryMap, useMovements, useSettings } from '../../data/hooks'
-import { applyFilters } from '../../model/aggregate'
+import { applyFilters, grossOf } from '../../model/aggregate'
 import { KIND_LABEL_PLURAL } from '../../model/defaults'
 import { fmtMoney } from '../../model/format'
 import { buildHierarchy, DRILL_PRESETS, findById, resolvePath, type CityNode } from '../../model/hierarchy'
@@ -52,7 +52,7 @@ export function CityScreen() {
   // Reproducción en el tiempo: el plano es el de todo el periodo y cada edificio crece con lo gastado hasta la fecha.
   const [evolving, setEvolving] = useState(false)
   const tl = useTimeline(scoped, 'week')
-  const growthAt = useMemo(() => growthIndex(layout, city.heightBy === 'count' ? 'count' : 'value'), [layout, city.heightBy])
+  const growthAt = useMemo(() => growthIndex(layout, city.heightBy === 'count' ? 'count' : 'value', view), [layout, city.heightBy, view])
   const growth = useMemo(() => (evolving && tl.frame ? growthAt(tl.frame.to) : null), [evolving, tl.frame, growthAt])
   const startEvolution = () => {
     setEvolving(true)
@@ -75,6 +75,8 @@ export function CityScreen() {
         if (node.movement) editMovement(node.movement.id)
         return
       }
+      // Donde ha vuelto más de lo que salió no hay edificios: su detalle, en el panel.
+      if (node.value <= 0) return city.select(node.id)
       // La ruta hasta el nodo: puede estar dos niveles por debajo de la vista (edificio dentro de distrito).
       const chain: string[] = []
       for (let n: CityNode | null = node; n && n.id !== view.id; n = findParent(view, n.id)) chain.unshift(n.id)
@@ -97,7 +99,9 @@ export function CityScreen() {
     return () => window.removeEventListener('keydown', onKey)
   }, [modalOpen, up, enter, selected, depth])
 
-  const empty = scoped.length === 0
+  // Sin gastos, o con más devuelto que gastado: no hay nada que dibujar.
+  const empty = layout.buildings.length === 0
+  const nothing = scoped.length ? 'Aquí ha vuelto más de lo que salió' : `No hay ${KIND_LABEL_PLURAL[city.kind].toLowerCase()} con estos filtros`
   const nextType = view.children?.[0]?.children?.[0]?.type
   const hint =
     layout.districts.length > 0
@@ -179,7 +183,7 @@ export function CityScreen() {
         </div>
         {empty ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-            <p className="font-display text-xl font-semibold">No hay {KIND_LABEL_PLURAL[city.kind].toLowerCase()} con estos filtros</p>
+            <p className="font-display text-xl font-semibold">{nothing}</p>
             <Button onClick={resetFilters}>Quitar filtros</Button>
           </div>
         ) : (
@@ -207,7 +211,7 @@ export function CityScreen() {
                 locale={settings.locale}
                 frameKey={`${view.id}|${recenter}|${city.depth}`}
                 viewId={view.id}
-                total={view.value}
+                gross={grossOf((view.children ?? []).map((c) => c.value))}
                 iconFor={iconFor}
                 onHover={city.hover}
                 onSelect={(n) => city.select(n?.id ?? null)}
@@ -242,7 +246,7 @@ export function CityScreen() {
 
         {empty && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
-            <p className="font-display text-xl font-semibold">No hay {KIND_LABEL_PLURAL[city.kind].toLowerCase()} con estos filtros</p>
+            <p className="font-display text-xl font-semibold">{nothing}</p>
             <p className="text-sm text-ink-muted">Prueba otro periodo u otro tipo de movimiento.</p>
             <Button onClick={resetFilters}>Quitar filtros</Button>
           </div>

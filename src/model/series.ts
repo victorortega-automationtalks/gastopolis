@@ -1,3 +1,4 @@
+import { weigh } from './aggregate'
 import { monthKey } from './period'
 import type { Category, Kind, Movement } from './types'
 
@@ -51,7 +52,7 @@ export interface CategorySeries {
   name: string
   color: string
   icon: string
-  /** Importe absoluto por mes, alineado con `months`. */
+  /** Lo gastado (o ingresado) cada mes, con lo devuelto restado; alineado con `months`. */
   values: number[]
   total: number
 }
@@ -86,7 +87,7 @@ export function monthlyByCategory(
       }
       rows.set(id, row)
     }
-    const v = Math.abs(m.amount)
+    const v = weigh(m)
     row.values[col.get(monthKey(m.date))!] += v
     row.total += v
   }

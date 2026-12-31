@@ -1,3 +1,4 @@
+import { isPersonal } from './autocat'
 import { groupKey } from './classify'
 import type { Movement } from './types'
 
@@ -13,14 +14,14 @@ const ms = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(
 /**
  * Compras devueltas: un ingreso con el mismo importe que un gasto anterior (hasta `days` días antes) y del mismo
  * comercio («Www.Amazon* AB12» y «Devolución Amazon» cuentan como el mismo). Cada gasto empareja con una sola
- * devolución, la más cercana en fecha. Bizum queda fuera: que un amigo te devuelva una cena no es una devolución.
+ * devolución, la más cercana en fecha. Bizum queda fuera: que un amigo te pague su parte no anula lo que tú gastaste.
  */
 export function refundPairs(movements: Pick<Movement, 'id' | 'date' | 'amount' | 'concept' | 'kind'>[], days = REFUND_DAYS): [string, string][] {
   const expenses = new Map<string, { id: string; date: string; key: string }[]>()
   for (const m of movements) {
-    if (m.kind !== 'expense' || m.amount >= 0) continue
+    if (m.kind !== 'expense' || m.amount >= 0 || isPersonal(m.concept)) continue
     const key = groupKey(m.concept)
-    if (!key || /\bbizum\b/.test(key)) continue
+    if (!key) continue
     const k = String(Math.round(-m.amount * 100))
     const list = expenses.get(k) ?? []
     list.push({ id: m.id, date: m.date, key })
@@ -28,10 +29,11 @@ export function refundPairs(movements: Pick<Movement, 'id' | 'date' | 'amount' |
   }
   const used = new Set<string>()
   const out: [string, string][] = []
-  const incomes = movements.filter((m) => m.kind === 'income' && m.amount > 0).sort((a, b) => a.date.localeCompare(b.date))
+  // Lo que devuelve un comercio puede estar ya restando en su categoría de gasto.
+  const incomes = movements.filter((m) => m.kind !== 'transfer' && m.amount > 0 && !isPersonal(m.concept)).sort((a, b) => a.date.localeCompare(b.date))
   for (const inc of incomes) {
     const key = groupKey(inc.concept)
-    if (!key || /\bbizum\b/.test(key)) continue
+    if (!key) continue
     const t = ms(inc.date)
     const match = (expenses.get(String(Math.round(inc.amount * 100))) ?? [])
       .filter((e) => !used.has(e.id) && e.key === key && ms(e.date) <= t && t - ms(e.date) <= days * DAY)

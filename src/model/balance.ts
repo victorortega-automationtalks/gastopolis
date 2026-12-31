@@ -1,3 +1,4 @@
+import { weigh } from './aggregate'
 import { rootIndex } from './series'
 import type { Category, ISODate, Movement } from './types'
 
@@ -9,6 +10,8 @@ export interface BalanceSeg {
   color: string
   icon: string
   value: number
+  /** Lo que ocupa en el platillo: su parte del total (algo menos que su importe si te han devuelto dinero aparte). */
+  weight: number
 }
 
 export interface BalanceSnapshot {
@@ -18,6 +21,8 @@ export interface BalanceSnapshot {
   expense: BalanceSeg[]
   incomeTotal: number
   expenseTotal: number
+  /** Devuelto en categorías donde ha vuelto más de lo que salió: ya está restado del total y no tiene franja. */
+  returned: number
   /** Neto de transferencias en positivo = apartado a ahorro/inversión. */
   saved: number
   /** Ingresos − gastos. */
@@ -54,26 +59,30 @@ export function balanceBetween(movements: Movement[], categories: Category[], fr
     }
     const map = sums[m.kind]
     const id = root(m.categoryId)
-    map.set(id, (map.get(id) ?? 0) + Math.abs(m.amount))
+    map.set(id, (map.get(id) ?? 0) + weigh(m))
   }
+  const total = (map: Map<string, number>) => [...map.values()].reduce((a, v) => a + v, 0)
   const segs = (map: Map<string, number>): BalanceSeg[] => {
-    const all = [...map]
+    const seen = [...map].filter(([, v]) => v > 0)
+    const share = Math.max(0, total(map)) / Math.max(1e-9, total(new Map(seen)))
+    const all = seen
       .map(([id, value]) => {
         const c = byId.get(id)
-        return { categoryId: id, name: c?.name ?? 'Sin categoría', color: c?.color ?? '#8b8fa8', icon: c?.icon ?? 'CircleDashed', value }
+        return { categoryId: id, name: c?.name ?? 'Sin categoría', color: c?.color ?? '#8b8fa8', icon: c?.icon ?? 'CircleDashed', value, weight: value * share }
       })
       .sort((a, b) => b.value - a.value)
     if (all.length <= MAX_SEGMENTS) return all
     const rest = all.slice(MAX_SEGMENTS - 1)
+    const value = rest.reduce((a, s) => a + s.value, 0)
     return [
       ...all.slice(0, MAX_SEGMENTS - 1),
-      { categoryId: 'otras', name: `Otras (${rest.length})`, color: '#8b8fa8', icon: 'CircleDashed', value: rest.reduce((a, s) => a + s.value, 0) },
+      { categoryId: 'otras', name: `Otras (${rest.length})`, color: '#8b8fa8', icon: 'CircleDashed', value, weight: value * share },
     ]
   }
   const income = segs(sums.income)
   const expense = segs(sums.expense)
-  const incomeTotal = income.reduce((a, s) => a + s.value, 0)
-  const expenseTotal = expense.reduce((a, s) => a + s.value, 0)
+  const incomeTotal = total(sums.income)
+  const expenseTotal = total(sums.expense)
   const heavier = Math.max(incomeTotal, expenseTotal, 1)
   return {
     month,
@@ -81,6 +90,7 @@ export function balanceBetween(movements: Movement[], categories: Category[], fr
     expense,
     incomeTotal,
     expenseTotal,
+    returned: [...sums.expense.values()].reduce((a, v) => a - Math.min(0, v), 0),
     saved,
     net: incomeTotal - expenseTotal,
     tilt: Math.max(-1, Math.min(1, (expenseTotal - incomeTotal) / heavier)),

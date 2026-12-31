@@ -127,6 +127,8 @@ export function RiverChart({
           hover.node === n.data.id ||
           (hover.link != null && [layout.links[hover.link].data.source, layout.links[hover.link].data.target].includes(n.data.id))
         const tiny = n.h < (compact ? 16 : 22)
+        // Los que quedan encima de las cintas llevan fondo casi opaco: sobre el color, el importe no se lee.
+        const over = narrow || (!left && !right)
         return (
           <button
             key={n.data.id}
@@ -136,8 +138,8 @@ export function RiverChart({
             className={clsx(
               'absolute flex -translate-y-1/2 items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition',
               left ? '-translate-x-full flex-row-reverse text-right' : '',
-              (narrow || (!left && !right)) && 'glass',
-              n.data.categoryId && onPick ? 'cursor-pointer hover:bg-surface-2' : 'cursor-default',
+              over && 'border border-line bg-surface-solid/90',
+              n.data.categoryId && onPick ? ['cursor-pointer', over ? 'hover:border-accent-2' : 'hover:bg-surface-2'] : 'cursor-default',
               lit ? 'opacity-100' : 'opacity-40',
             )}
             style={{ top: n.y + n.h / 2, left: left ? n.x - 6 : n.x + n.w + 6, maxWidth: labelW - 8 }}

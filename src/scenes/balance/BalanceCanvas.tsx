@@ -78,7 +78,7 @@ function Scale({ snapshot, scaleMax, hovered, colors, incomeColor, expenseColor,
       let y = 0.35
       for (const s of segs) {
         const key = segKey(side, s)
-        const target = towerHeight(s.value, scaleMax)
+        const target = towerHeight(s.weight, scaleMax)
         const cur = (a.heights.get(key) ?? 0) + (target - (a.heights.get(key) ?? 0)) * k
         a.heights.set(key, cur)
         const m = segRefs.current.get(key)
@@ -260,7 +260,7 @@ function useSpecs(p: BalanceCanvasProps): LabelSpec[] {
       const h = towerHeight(total, scaleMax)
       let y = panY + 0.35
       for (const s of segs) {
-        const sh = towerHeight(s.value, scaleMax)
+        const sh = towerHeight(s.weight, scaleMax)
         const key = segKey(side, s)
         if (hovered === key)
           specs.push({
@@ -270,10 +270,10 @@ function useSpecs(p: BalanceCanvasProps): LabelSpec[] {
             icon: s.icon,
             title: s.name,
             value: money(s.value),
-            sub: total > 0 ? `${fmtPercent(s.value / total, locale)} de ${title.toLowerCase()}` : undefined,
+            sub: total > 0 ? `${fmtPercent(s.weight / total, locale)} de ${title.toLowerCase()}` : undefined,
             focus: true,
           })
-        else if (total > 0 && s.value / total > 0.1)
+        else if (total > 0 && s.weight / total > 0.1)
           specs.push({
             id: `seg:${key}`,
             pos: [ex + sign * (TOWER / 2 + 0.2), y + sh / 2, TOWER / 2],

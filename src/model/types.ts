@@ -129,6 +129,10 @@ export interface ClassifiedEntry {
   items: { id: string; categoryId: string; kind: Kind }[]
   /** La regla que se creó para los que lleguen después. */
   ruleId?: string
+  /** Las reglas que se fueron con ellos (vuelven al deshacer). */
+  movedRules?: string[]
+  /** La categoría entera cambió de tipo sin moverse nada: cómo eran ella y las que colgaban de ella. */
+  turned?: Pick<Category, 'id' | 'kind' | 'parentId'>[]
 }
 
 export interface GoalContribution {
@@ -203,6 +207,8 @@ export interface Settings {
   paydayShift?: boolean
   /** Cada cuántas horas se sincronizan los bancos solos (PSD2 permite hasta 4 lecturas al día sin ti delante). */
   bankSyncHours?: number
+  /** Ya se separaron los colores que se repetían entre categorías (hasta la 0.26 solo había 8 tonos). */
+  colorsSpread?: boolean
 }
 
 /** Escenario guardado del Laboratorio: palancas y supuestos con nombre. */

@@ -20,7 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useDeferredValue, useMemo, useState } from 'react'
-import { useCategories, useDecisions, useGoals, useMovements, useScenarios, useSettings } from '../../data/hooks'
+import { useAccounts, useCategories, useDecisions, useGoals, useMovements, useScenarios, useSettings } from '../../data/hooks'
 import { today } from '../../model/period'
 import { buildReports } from '../../model/reports/build'
 import { REPORTS, reportInfo } from '../../model/reports/catalog'
@@ -57,6 +57,7 @@ const KIND_LABEL: Record<Kind, string> = { expense: 'Gastos', income: 'Ingresos'
 export function ReportsScreen() {
   const { movements, loading } = useMovements()
   const categories = useCategories()
+  const accounts = useAccounts()
   const goals = useGoals()
   const decisions = useDecisions()
   const scenarios = useScenarios()
@@ -74,6 +75,7 @@ export function ReportsScreen() {
     () => ({
       movements,
       categories,
+      accounts,
       goals,
       decisions,
       scenarios,
@@ -84,7 +86,7 @@ export function ReportsScreen() {
       kinds: prefs.kinds,
       today: today(),
     }),
-    [movements, categories, goals, decisions, scenarios, settings, prefs.period, label, categoryIds, prefs.kinds],
+    [movements, categories, accounts, goals, decisions, scenarios, settings, prefs.period, label, categoryIds, prefs.kinds],
   )
   // La vista previa puede tardar un poco con muchos movimientos: que no frene los clics.
   const deferred = useDeferredValue(input)

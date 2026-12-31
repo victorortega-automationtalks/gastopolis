@@ -43,17 +43,69 @@ function rgbToHex(rgb: number[]): string {
 export const CATEGORY_PALETTE = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9', '#e66767']
 
 /**
- * Color de la n-ésima categoría. Pasadas las 8 primeras se repiten los tonos en variante clara y luego oscura;
- * a partir de ahí la identidad la llevan las etiquetas (chips, rótulos de distrito), no solo el color.
+ * Colores de las categorías: los 8 validados y 20 más, cada uno el más alejado de los anteriores (OKLab, también con
+ * daltonismo), con contraste ≥ 3:1 en oscuro y ≥ 2:1 en claro, donde siempre los acompaña su nombre. No reordenar.
  */
+// prettier-ignore
+export const CATEGORY_COLORS = [
+  ...CATEGORY_PALETTE,
+  '#c1aab3', '#9637ab', '#84504d', '#35c2ee', '#594ae2', '#a7bd58', '#568ba6', '#645884', '#f657bf', '#2fcf8d',
+  '#78ac90', '#728f4b', '#f990e1', '#cf4cce', '#755c2f', '#576f68', '#9461b1', '#d00159', '#008d89', '#7647c7',
+]
+
+/** Color de la n-ésima categoría de una lista; pasadas las 28 se repiten en variante clara y oscura. */
 export function paletteColor(i: number): string {
-  const base = CATEGORY_PALETTE[i % CATEGORY_PALETTE.length]
-  const round = Math.floor(i / CATEGORY_PALETTE.length) % 3
+  const base = CATEGORY_COLORS[i % CATEGORY_COLORS.length]
+  const round = Math.floor(i / CATEGORY_COLORS.length) % 3
   return round === 0 ? base : shade(base, round === 1 ? 0.3 : -0.3)
 }
 
-/** Muestras para el selector de color: la paleta validada y sus variantes. */
-export const SWATCHES: string[] = Array.from({ length: 24 }, (_, i) => paletteColor(i))
+/** Muestras para el selector de color. */
+export const SWATCHES: string[] = CATEGORY_COLORS
+
+/** Cuánto se distinguen dos colores: OKLab ×100, con la luminosidad pesando menos (claro y oscuro de un tono se confunden). */
+export function colorDistance(a: string, b: string): number {
+  const [la, ca, ha] = hexToOklch(a)
+  const [lb, cb, hb] = hexToOklch(b)
+  const rad = Math.PI / 180
+  return 100 * Math.hypot(0.6 * (la - lb), ca * Math.cos(ha * rad) - cb * Math.cos(hb * rad), ca * Math.sin(ha * rad) - cb * Math.sin(hb * rad))
+}
+
+const nearest = (color: string, used: string[]) => used.reduce((min, u) => Math.min(min, colorDistance(color, u)), Infinity)
+
+/** Color para una categoría nueva: el primero que no se confunde con los que ya hay o, si no queda, el que menos. */
+export function nextColor(used: string[]): string {
+  const free = CATEGORY_COLORS.find((c) => nearest(c, used) >= 6)
+  if (free) return free
+  const all = Array.from({ length: CATEGORY_COLORS.length * 3 }, (_, i) => paletteColor(i))
+  const scored = all.map((c) => ({ c, d: nearest(c, used) }))
+  return scored.reduce((best, x) => (x.d > best.d ? x : best)).c
+}
+
+/** Los 24 que se repartían hasta la 0.26: 8 tonos y los mismos en claro y en oscuro. */
+const OLD_COLORS = new Set([0, 0.3, -0.3].flatMap((amt) => CATEGORY_PALETTE.map((c) => (amt ? shade(c, amt) : c))))
+
+/**
+ * Colores nuevos para las categorías que se confunden con otra de su tipo (las que comparten gráfico). Devuelve solo las
+ * que cambian: la primera con cada tono se queda como está y un color elegido fuera de la paleta no se toca.
+ */
+export function spreadColors(categories: { id: string; kind: string; color: string; order: number }[]): { id: string; color: string }[] {
+  return [...new Set(categories.map((c) => c.kind))].flatMap((kind) => {
+    const own = categories.filter((c) => c.kind === kind).sort((a, b) => a.order - b.order)
+    const used = own.filter((c) => !OLD_COLORS.has(c.color)).map((c) => c.color)
+    const clash = own.filter((c) => {
+      if (!OLD_COLORS.has(c.color)) return false
+      if (nearest(c.color, used) < (CATEGORY_PALETTE.includes(c.color) ? 6 : 9)) return true
+      used.push(c.color)
+      return false
+    })
+    return clash.map(({ id }) => {
+      const color = nextColor(used)
+      used.push(color)
+      return { id, color }
+    })
+  })
+}
 
 export function withAlpha(hex: string, alpha: number): string {
   const a = Math.round(Math.min(1, Math.max(0, alpha)) * 255)

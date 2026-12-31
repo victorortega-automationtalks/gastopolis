@@ -3,7 +3,7 @@ import { Crosshair, MousePointerClick, Play, SlidersHorizontal } from 'lucide-re
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import { useCategories, useMovements, useSettings } from '../../data/hooks'
 import { withAlpha } from '../../lib/color'
-import { applyFilters } from '../../model/aggregate'
+import { applyFilters, weigh } from '../../model/aggregate'
 import { KIND_LABEL_PLURAL } from '../../model/defaults'
 import { fmtMoney } from '../../model/format'
 import { today } from '../../model/period'
@@ -58,7 +58,7 @@ export function RidgeScreen() {
     let acc = 0
     for (const m of sorted) {
       if (m.date > tl.frame.to) break
-      acc += Math.abs(m.amount)
+      acc += weigh(m)
     }
     return acc
   }, [evolving, tl.frame, sorted])

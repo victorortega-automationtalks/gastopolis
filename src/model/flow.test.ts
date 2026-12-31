@@ -63,6 +63,39 @@ describe('río del dinero', () => {
   })
 })
 
+describe('río con dinero devuelto', () => {
+  const sum = (ls: { value: number }[]) => ls.reduce((a, l) => a + l.value, 0)
+
+  it('lo que te devuelven resta de los gastos y no entra como ingreso', () => {
+    const f = moneyFlow([mov('nomina', 'income', 1000), mov('super', 'expense', -600), mov('super', 'expense', 100)], cats, opts)
+    expect(f.nodes.find((n) => n.id === '1:gastos')!.value).toBe(500)
+    expect(f.nodes.find((n) => n.id === '1:sobra')!.value).toBe(500)
+    expect(f.total).toBe(1000)
+  })
+
+  it('donde ha vuelto más de lo que salió, ese dinero paga parte de las demás', () => {
+    const ms = [mov('nomina', 'income', 1000), mov('super', 'expense', -600), mov('casa', 'expense', -200), mov('bizum', 'expense', 100)]
+    const f = moneyFlow(ms, [...cats, cat('bizum', 'expense', 'Bizum recibidos')], { ...opts, splitExpenses: true })
+    const value = (id: string) => f.nodes.find((n) => n.id === id)?.value
+    expect(value('1:gastos')).toBe(700)
+    expect(value('1:devuelto')).toBe(100)
+    // Cada categoría, por lo que costó: lo cubren entre los dos.
+    expect(f.nodes.filter((n) => n.column === 2).map((n) => n.value)).toEqual([600, 200])
+    expect(sum(f.links.filter((l) => l.target === '2:super'))).toBeCloseTo(600)
+    expect(sum(f.links.filter((l) => l.source === '1:devuelto'))).toBeCloseTo(100)
+    expect(f.total).toBe(1000)
+  })
+
+  it('si en total ha vuelto más de lo que salió, es una fuente y no hay gastos', () => {
+    const f = moneyFlow([mov('nomina', 'income', 1000), mov('super', 'expense', -50), mov('casa', 'expense', 80)], cats, { ...opts, splitExpenses: true })
+    const ids = f.nodes.map((n) => n.id)
+    expect(ids).not.toContain('1:gastos')
+    expect(f.nodes.find((n) => n.id === '0:devuelto')!.value).toBe(30)
+    expect(f.nodes.find((n) => n.id === '1:sobra')!.value).toBe(1030)
+    expect(f.links.every((l) => l.value > 0 && ids.includes(l.source) && ids.includes(l.target))).toBe(true)
+  })
+})
+
 describe('geometría del Sankey', () => {
   it('apila los nodos, misma escala en todas las columnas, y las cintas encajan', () => {
     const nodes = [

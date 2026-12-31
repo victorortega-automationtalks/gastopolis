@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { autoContext, classify, findCategory } from './autocat'
+import { autoContext, classify, findCategory, isBlank, isOwnMoney, isPersonal, isSomeoneElse } from './autocat'
 
 const mv = (concept: string, amount: number, date = '2026-05-10') => ({ concept, amount, date })
 const name = (concept: string, amount: number, ctx = autoContext([])) => classify({ concept, amount }, ctx)?.name
@@ -11,13 +11,13 @@ describe('clasificación automática', () => {
     expect(name('Uber * Eats Pending Amsterdam', -22)).toBe('Comida a domicilio')
     expect(name('Uber *Trip Madrid', -12)).toBe('Transporte')
     expect(name('Hotel at Booking.com Amsterdam 0100', -170)).toBe('Viajes')
-    expect(name('Media Markt On\\aeroport Del\\es2601', -129)).toBe('Tecnología')
-    expect(name('Apple.Com/Bill Cork 3677', -9.99)).toBe('Suscripciones')
+    expect(name('Media Markt On\\zurbalejos\\es2601', -129)).toBe('Tecnología')
+    expect(name('Apple.Com/Bill Cork 0000', -9.99)).toBe('Suscripciones')
     expect(name('Compra En Farmacia Lopez', -12)).toBe('Salud')
-    expect(name('Winamax Es Internet 0100', -20)).toBe('Apuestas y juego')
-    expect(name('Myinvestor Fondo, Trf.Periodica: 5', -300)).toBe('Ahorro e inversión')
+    expect(name('Codere Es Internet 0100', -20)).toBe('Apuestas y juego')
+    expect(name('Indexa Capital Cartera', -300)).toBe('Ahorro e inversión')
     expect(name('Revolut**1234* Dublin', -200)).toBe('Traspasos entre mis cuentas')
-    expect(name('Traspaso Desde Hucha Principal', 100)).toBe('Traspasos entre mis cuentas')
+    expect(name('Traspaso Desde Mi Hucha', 100)).toBe('Traspasos entre mis cuentas')
     // «ES» delante es una estación de servicio; en medio o en otra palabra, no.
     expect(name('Es Zurbalejos 0000', -40)).toBe('Gasolina')
     expect(name('Zurba Es Quelo', -40)).toBeUndefined()
@@ -27,30 +27,84 @@ describe('clasificación automática', () => {
     expect(name('Concepto raro', -10)).toBeUndefined()
   })
 
-  it('lo que te devuelve un comercio es una devolución, nunca un gasto en positivo', () => {
-    expect(name('Www.Amazon* AB12 Luxembourg', 35)).toBe('Devoluciones de compras')
+  it('C&A no es una sociedad «S.C.A.»', () => {
+    for (const c of ['C&A Madrid', 'Compra en C & A', 'COMPRA C&A MODAS']) expect(name(c, -20), c).toBe('Ropa y calzado')
+    for (const c of ['Zurba Europe et Cie S.C.A', 'Zurba S.C.A. Pago']) expect(name(c, -20), c).toBeUndefined()
+  })
+
+  it('en una transferencia, lo que alguien escribe se lee como un Bizum', () => {
+    expect(name('Compra teclado Transferencia', -45)).toBe('Tecnología')
+    expect(name('Transferencia', -126)).toBeUndefined()
+  })
+
+  it('lo que te devuelve un comercio va con sus compras y resta: no es un ingreso', () => {
     expect(name('Www.Amazon* AB12 Luxembourg', -35)).toBe('Compras online')
-    expect(name('Winamax Es Internet 0100', 50)).toBe('Premios de apuestas')
+    expect(name('Www.Amazon* AB12 Luxembourg', 35)).toBe('Compras online')
+    expect(name('Codere Es Internet 0100', 50)).toBe('Apuestas y juego')
+    const ctx = { ...autoContext([]), selfTokens: ['ana', 'garcia'] }
+    // Con tu nombre delante también es la tienda quien devuelve, no un traspaso.
+    expect(name('Ana Garcia Refund from Ikea', 40, ctx)).toBe('Hogar')
+    expect(name('Devolucion De Zurbatienda', 40, ctx)).toBe('Devoluciones de compras')
+    expect(name('Zurbatienda (Dcto. 2%)', 0.6)).toBe('Devoluciones de compras')
+    // Un ingreso grande de una tienda puede ser quien te paga el sueldo.
+    expect(name('Ikea Iberica', 1500)).toBeUndefined()
+    expect(name('Devolucion Ikea Iberica', 1500)).toBe('Hogar')
+  })
+
+  it('Revolut: huchas, divisas, cripto e inversión son tu dinero cambiando de sitio', () => {
+    for (const [concept, category] of [
+      ['Off To Save 01/02', 'Traspasos entre mis cuentas'],
+      ['Move to save día 12', 'Traspasos entre mis cuentas'],
+      ['Payment from self', 'Traspasos entre mis cuentas'],
+      ['To EUR', 'Traspasos entre mis cuentas'],
+      ['Exchanged to EUR', 'Traspasos entre mis cuentas'],
+      ['Exchanged to BTC', 'Ahorro e inversión'],
+      ['To Robo portfolio', 'Ahorro e inversión'],
+      ['From Robo portfolio', 'Ahorro e inversión'],
+    ])
+      for (const amount of [-20, 20]) expect(name(concept, amount), `${concept} ${amount}`).toBe(category)
+  })
+
+  it('de una misma marca, lo que es; y con una pasarela, el comercio que cobra', () => {
+    expect(name('Uber Rides Amsterdam 000', -9)).toBe('Transporte')
+    expect(name('Uber *one Membership', -5)).toBe('Suscripciones')
+    expect(name('Klarna*zara Stockholm', -30)).toBe('Ropa y calzado')
+    expect(name('Klarna*zurbatienda', -30)).toBe('Compras online')
+    expect(name('Zurba Vapers', -12)).toBe('Tabaco y vapers')
   })
 
   it('Bizum: el concepto manda y, si no dice nada, va a Bizum', () => {
     expect(name('PAGO BIZUM - cena viernes', -25)).toBe('Restaurantes y bares')
     expect(name('PAGO BIZUM - taller coche', -120)).toBe('Coche y moto')
     expect(name('PAGO BIZUM - jeje', -10)).toBe('Bizum enviados')
-    expect(name('INGRESO BIZUM - cena', 25)).toBe('Bizum recibidos')
+    // Te pagan su parte de la cena: has gastado menos en restaurantes, no has ganado 25 €.
+    expect(name('INGRESO BIZUM - cena', 25)).toBe('Restaurantes y bares')
+    expect(name('INGRESO BIZUM - jeje', 25)).toBe('Bizum recibidos')
+    // Vender algo tuyo sí es un ingreso.
+    expect(name('INGRESO BIZUM - silla wallapop', 25)).toBe('Ventas de segunda mano')
+    expect(classify({ concept: 'INGRESO BIZUM - jeje', amount: 25 })?.kind).toBe('expense')
+  })
+
+  it('sabe si es un pago entre personas y si dice algo', () => {
+    for (const c of ['PAGO BIZUM - cena', 'Luis Gil cena To Luis G', 'Luis Gil cena From Luis G', 'Cena Payment from Luis Gil'])
+      expect(isPersonal(c), c).toBe(true)
+    for (const c of ['Mercadona', 'To Robo portfolio', 'Zurba Payment from Stripe', 'Ana Garcia Refund from Ikea']) expect(isPersonal(c), c).toBe(false)
+    expect(['INGRESO BIZUM - Sin concepto', 'Ingreso Bizum - X', 'PAGO BIZUM - bizum'].map(isBlank)).toEqual([true, true, true])
+    expect(['INGRESO BIZUM - cena', 'Bizum de Luis', 'Mercadona'].map(isBlank)).toEqual([false, false, false])
   })
 
   it('Bizum: entiende cómo escribe la gente', () => {
     for (const [concept, category] of [
-      ['PAGO BIZUM - comidaaa', 'Restaurantes y bares'],
-      ['PAGO BIZUM - Bocata', 'Restaurantes y bares'],
+      ['PAGO BIZUM - meriendaaa', 'Restaurantes y bares'],
+      ['PAGO BIZUM - Bocatas', 'Restaurantes y bares'],
+      ['PAGO BIZUM - ccumple Eva', 'Regalos'],
       ['PAGO BIZUM - Terapia mayo', 'Salud'],
-      ['PAGO BIZUM - tribbu', 'Transporte'],
-      ['PAGO BIZUM - ssd', 'Tecnología'],
+      ['PAGO BIZUM - blablacar', 'Transporte'],
+      ['PAGO BIZUM - teclado', 'Tecnología'],
       ['PAGO BIZUM - silla wallapop', 'Compras online'],
       ['PAGO BIZUM - LOTERIA navidad', 'Apuestas y juego'],
       ['PAGO BIZUM - feliz dia', 'Bizum enviados'],
-      ['PAGO BIZUM - deudas', 'Bizum enviados'],
+      ['PAGO BIZUM - lo que te debia', 'Bizum enviados'],
       ['PAGO BIZUM - bizum', 'Bizum enviados'],
     ])
       expect(name(concept, -10), concept).toBe(category)
@@ -64,16 +118,32 @@ describe('clasificación automática', () => {
     expect(name('Ana Garcia Lopez cena To Luis G', -7, ctx)).toBe('Restaurantes y bares')
     expect(name('Pago cuota To Maria Garcia', -7, ctx)).toBeUndefined()
     expect(name('To LUIS GIL', -7, ctx)).toBeUndefined()
+    // Al revés, igual: de ti es un traspaso; de otro, te paga su parte.
+    expect(name('Ahorro mes Payment from Ana Garcia', 70, ctx)).toBe('Traspasos entre mis cuentas')
+    expect(name('Luis Gil cena From Luis G', 7, ctx)).toBe('Restaurantes y bares')
+    expect(name('Luis Gil From Luis G', 7, ctx)).toBe('Bizum recibidos')
+    // El apellido no es lo que dice el concepto.
+    expect(name('Eva Reyes To Eva R', -7, ctx)).toBeUndefined()
+    expect(isOwnMoney('Ana Garcia Lopez', ctx)).toBe(true)
+    expect(isOwnMoney('Ana Garcia Refund from Ikea', ctx)).toBe(false)
+    expect(isSomeoneElse('Luis Gil Mora', ctx)).toBe(true)
+    expect(isSomeoneElse('Ana Garcia Lopez', ctx)).toBe(false)
   })
 
   it('reutiliza una categoría tuya más amplia en vez de crear otra', () => {
     const cats = [{ id: 'o', name: 'Ocio y fiesta', kind: 'expense' as const }]
     expect(findCategory(classify({ concept: 'PAGO BIZUM - cine', amount: -8 })!, cats)).toBe('o')
     expect(findCategory(classify({ concept: 'PAGO BIZUM - cena', amount: -8 })!, cats)).toBeUndefined()
+    // Aunque lleve otra cosa delante.
+    const health = [{ id: 's', name: 'Medicamentos, salud y farmacia', kind: 'expense' as const }]
+    expect(findCategory(classify({ concept: 'Farmacia Zurba', amount: -8 })!, health)).toBe('s')
+    // «Bizum recibidos» de antes de la 0.27, cuando era de ingresos: esa, no otra igual.
+    const old = [{ id: 'b', name: 'Bizum recibidos', kind: 'income' as const }]
+    expect(findCategory(classify({ concept: 'INGRESO BIZUM - jeje', amount: 8 })!, old)).toBe('b')
   })
 
   it('ingresos: Hacienda, intereses, ventas y quién te paga', () => {
-    expect(name('Declaracion I.R.P.F 25mod:100', 500)).toBe('Devolución de Hacienda')
+    expect(name('Declaracion I.R.P.F. Ejercicio 2025', 500)).toBe('Devolución de Hacienda')
     expect(name('Intereses Cta.', 3.2)).toBe('Intereses y rendimientos')
     expect(name('Mangopay', 40)).toBe('Ventas de segunda mano')
     const ctx = autoContext([
@@ -87,6 +157,9 @@ describe('clasificación automática', () => {
     expect(name('Acme Consulting S.L.', 1800, ctx)).toBe('Nómina')
     // Paga a menudo, pero poco: no es la nómina; y aunque «tenis» suene a tienda, es un organismo que te paga.
     expect(name('Federacion Regional De Tenis', 120, ctx)).toBe('Trabajos y colaboraciones')
+    // A quien le compras no te da trabajo: te devuelve.
+    expect(autoContext([mv('Zurba Muebles S.L.', -90), mv('Zurba Muebles S.L.', 30)]).work.size).toBe(0)
+    expect(autoContext([mv('Zurba Muebles S.L.', 30)]).work.size).toBe(1)
     expect(name('Pago Nomina Octubre', 1500)).toBe('Nómina')
   })
 
@@ -105,7 +178,18 @@ describe('clasificación automática', () => {
     expect(name('Garcia Lopez Ana', 80, ctx)).toBe('Traspasos entre mis cuentas')
     // Otra persona con tu apellido, o una compra con tu nombre, no.
     expect(name('Maria Garcia Lopez', -50, ctx)).toBeUndefined()
-    expect(name('Uniforme Arbitro Ana Garcia', -60, ctx)).toBe('Deporte')
+    expect(name('Gimnasio Zurba Ana Garcia', -60, ctx)).toBe('Deporte')
+  })
+
+  it('ni una hucha ni un familiar con tus apellidos se toman por tu nombre', () => {
+    const ctx = autoContext([
+      ...[1, 2, 3, 4, 5, 6].flatMap((i) => [mv(`Off To Save 0${i}/01`, -2), mv(`Off To Save 0${i}/01`, 2)]),
+      ...[1, 2, 3, 4].map(() => mv('Luis Garcia Lopez', -50)),
+      mv('Ana Garcia Lopez', -300),
+      mv('Ana Garcia Lopez', -200),
+      mv('Ana Garcia', 300),
+    ])
+    expect(ctx.selfTokens.sort()).toEqual(['ana', 'garcia'])
   })
 
   it('reutiliza tus categorías por nombre o sinónimo y del mismo tipo', () => {

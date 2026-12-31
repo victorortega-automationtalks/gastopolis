@@ -50,7 +50,7 @@ function SectionView({ s, fmt, maxRows }: { s: Section; fmt: CellFormat; maxRows
           <div key={k.label} className="min-w-0 rounded-xl bg-surface-2 px-3 py-2.5">
             <div className="truncate text-[11px] font-medium tracking-wider text-ink-faint uppercase">{k.label}</div>
             <div className={clsx('num truncate text-lg font-semibold', TONE_CLASS[k.tone ?? 'neutral'])}>{formatCell(k.value, k.type, fmt)}</div>
-            {k.sub && <div className="line-clamp-2 text-xs text-ink-muted">{k.sub}</div>}
+            {k.sub && <div className="line-clamp-3 text-xs text-ink-muted">{k.sub}</div>}
           </div>
         ))}
       </div>

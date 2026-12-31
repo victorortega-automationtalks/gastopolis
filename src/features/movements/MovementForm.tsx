@@ -1,11 +1,12 @@
 import { shownDate } from '../../model/payday'
 import clsx from 'clsx'
-import { Trash2 } from 'lucide-react'
+import { Trash2, Undo2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAccounts, useCategories, useMovements, useRules } from '../../data/hooks'
 import { addMovement, deleteMovements, restoreMovements, updateMovement } from '../../data/repo'
 import { parseAmount } from '../../import/values'
 import { normalizeKey } from '../../lib/text'
+import { isFromBank, signFor } from '../../model/aggregate'
 import { KIND_LABEL } from '../../model/defaults'
 import { compileRules } from '../../model/rules'
 import { today } from '../../model/period'
@@ -94,12 +95,17 @@ function FormBody({
   const [concept, setConcept] = useState(current?.concept ?? '')
   const [pickedCategory, setPickedCategory] = useState(current?.categoryId ?? '')
   const [notes, setNotes] = useState(current?.notes ?? '')
+  // Dinero que vuelve: un gasto que te devuelven o un ingreso que devuelves tú. Del banco no se elige: es lo que pasó.
+  const fromBank = !!current && isFromBank(current)
+  const [returned, setReturned] = useState(!!current && current.kind !== 'transfer' && current.amount !== signFor(current.kind, current.amount))
+  const back = kind !== 'transfer' && (fromBank ? current.amount !== signFor(kind, current.amount) : returned)
+  const way = (kind === 'income') === back ? -1 : 1
   const accounts = useAccounts()
   const [accountId, setAccountId] = useState(current ? (current.accountId ?? '') : lastAccount())
   const accountOf = accounts.find((a) => a.id === accountId)
   const [error, setError] = useState<string | null>(null)
-  const [initial] = useState({ amount, concept, notes })
-  const dirty = amount !== initial.amount || concept !== initial.concept || notes !== initial.notes
+  const [initial] = useState({ amount, concept, notes, returned })
+  const dirty = amount !== initial.amount || concept !== initial.concept || notes !== initial.notes || returned !== initial.returned
   useEffect(() => onDirty(dirty), [dirty, onDirty])
 
   const ofKind = useMemo(() => categories.filter((c) => c.kind === kind), [categories, kind])
@@ -109,10 +115,10 @@ function FormBody({
   const suggested = useMemo(() => {
     const key = normalizeKey(concept)
     if (!key) return ''
-    const byRule = compiled.categoryFor(concept, kind, kind === 'income' ? 1 : -1)
+    const byRule = compiled.categoryFor(concept, kind, way)
     if (byRule && categories.find((c) => c.id === byRule)?.kind === kind) return byRule
     return movements.find((m) => m.conceptKey === key && m.kind === kind)?.categoryId ?? ''
-  }, [concept, movements, kind, compiled, categories])
+  }, [concept, movements, kind, way, compiled, categories])
   const categoryId = pickedCategory || suggested
 
   const conceptOptions = useMemo(() => [...new Set(movements.filter((m) => m.kind === kind).map((m) => m.concept))].slice(0, 400), [movements, kind])
@@ -148,7 +154,7 @@ function FormBody({
     if (!concept.trim()) return setError('Escribe un concepto')
     if (!categoryId || !ofKind.some((c) => c.id === categoryId)) return setError('Elige una categoría')
     // En transferencias el signo lo decide quien escribe; en el resto, la categoría.
-    const input = { date, amount: kind === 'transfer' ? n : Math.abs(n), concept, categoryId, notes, accountId: accountId || undefined }
+    const input = { date, amount: kind === 'transfer' ? n : Math.abs(n), back, concept, categoryId, notes, accountId: accountId || undefined }
     if (!accountOf?.bank) rememberAccount(accountId)
     try {
       if (current) await updateMovement(current.id, input)
@@ -157,11 +163,12 @@ function FormBody({
       // Si se corrigió a mano la categoría de un concepto, ofrecer que sea siempre así.
       const recategorized = current ? current.categoryId !== categoryId : Boolean(pickedCategory && suggested && pickedCategory !== suggested)
       const message = current ? 'Movimiento actualizado' : 'Movimiento añadido'
-      if (recategorized && cat && !compiled.categoryFor(concept, kind, kind === 'income' ? 1 : -1)) offerRule(toast, concept.trim(), cat.id, cat.name, message)
+      if (recategorized && cat && !compiled.categoryFor(concept, kind, way)) offerRule(toast, concept.trim(), cat.id, cat.name, message)
       else toast(message)
       if (!another) return onDone()
       // «Guardar y otro»: se queda el tipo, la fecha y la cuenta; lo demás, en blanco y el cursor en el importe.
       setAmount('')
+      setReturned(false)
       setConcept('')
       setPickedCategory('')
       setNotes('')
@@ -193,6 +200,7 @@ function FormBody({
         value={kind}
         onChange={(k) => {
           setKind(k)
+          setReturned(false)
           setPickedCategory('')
         }}
         options={KINDS.map((k) => ({ value: k, label: KIND_LABEL[k] }))}
@@ -204,12 +212,28 @@ function FormBody({
           ref={amountRef}
           autoFocus
           inputMode="decimal"
-          className={clsx('field num h-14 text-3xl', kind === 'expense' ? 'text-expense' : kind === 'income' ? 'text-income' : 'text-transfer')}
+          className={clsx('field num h-14 text-3xl', kind === 'transfer' ? 'text-transfer' : (kind === 'expense') === back ? 'text-income' : 'text-expense')}
           placeholder="0,00 €"
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
         />
       </Field>
+      {kind !== 'transfer' && (!fromBank || back) && (
+        <div className="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+          {!fromBank && (
+            <button type="button" aria-pressed={back} className={chip(back)} onClick={() => setReturned(!back)}>
+              <Undo2 size={13} className="shrink-0" /> {kind === 'expense' ? 'Me lo han devuelto' : 'Lo he devuelto yo'}
+            </button>
+          )}
+          {back && (
+            <span className="text-xs text-ink-muted">
+              {fromBank && (kind === 'expense' ? 'Este dinero entró en tu cuenta: ' : 'Este dinero salió de tu cuenta: ')}
+              {fromBank ? 'aquí resta' : 'Resta'} de lo {kind === 'expense' ? 'gastado' : 'ingresado'}
+              {chosen ? ` en ${chosen.name}` : ''}.
+            </span>
+          )}
+        </div>
+      )}
 
       <Field label="Concepto" hint={recents.length > 0 ? undefined : 'Lo que pone el ticket: Mercadona, gasolina, cena con…'}>
         <input className="field" list="concepts" value={concept} onChange={(e) => setConcept(e.target.value)} placeholder="¿En qué ha sido?" />

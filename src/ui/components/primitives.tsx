@@ -56,6 +56,8 @@ export function Money({
   kind?: Kind | 'auto'
 }) {
   const s = useSettings()
+  // En gastos, lo positivo es dinero que te han devuelto: en verde y con su «+», o parecería otro gasto.
+  const returned = kind === 'expense' && value > 0
   const tone =
     kind === 'auto'
       ? value > 0
@@ -63,14 +65,16 @@ export function Money({
         : value < 0
           ? 'text-expense'
           : 'text-ink-muted'
-      : kind === 'income'
+      : kind === 'income' || returned
         ? 'text-income'
         : kind === 'expense'
           ? 'text-expense'
           : kind === 'transfer'
             ? 'text-transfer'
             : undefined
-  return <span className={clsx('num', tone, className)}>{fmtMoney(value, { currency: s.currency, locale: s.locale, signed, compact })}</span>
+  return (
+    <span className={clsx('num', tone, className)}>{fmtMoney(value, { currency: s.currency, locale: s.locale, signed: signed || returned, compact })}</span>
+  )
 }
 
 export function CategoryChip({ category, className, onClick }: { category: Category | undefined; className?: string; onClick?: () => void }) {
