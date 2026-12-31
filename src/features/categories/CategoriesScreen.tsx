@@ -40,7 +40,7 @@ function CategoriesList() {
   const suggestions = useMemo(() => suggestBudgets(movements, categories, dataAsOf(movements, today()).asOf), [movements, categories])
 
   const ofKind = useMemo(() => flattenTree(categories.filter((c) => c.kind === kind)), [categories, kind])
-  const canSplit = ofKind.some(({ category: c }) => (stats.own.get(c.id)?.count ?? 0) > 1)
+  const canSplit = ofKind.some(({ category: c }) => (stats.own.get(c.id)?.count ?? 0) > 0)
   const counts = useMemo(() => Object.fromEntries(KINDS.map((k) => [k, categories.filter((c) => c.kind === k).length])) as Record<Kind, number>, [categories])
 
   const add = async () => {
@@ -95,8 +95,13 @@ function CategoriesList() {
         <Button size="sm" disabled={ofKind.length < 2} onClick={() => setDialog('merge')} title="Juntar varias categorías en una, con todos sus movimientos">
           <Merge size={14} /> Fusionar
         </Button>
-        <Button size="sm" disabled={!canSplit} onClick={() => setDialog('split')} title="Sacar una categoría nueva de otra, eligiendo qué movimientos pasan">
-          <Split size={14} /> Dividir
+        <Button
+          size="sm"
+          disabled={!canSplit}
+          onClick={() => setDialog('split')}
+          title="Pasar movimientos de una categoría a otra, nueva o de las que ya tienes"
+        >
+          <Split size={14} /> Mover o dividir
         </Button>
         <Button size="sm" variant={editing ? 'primary' : 'ghost'} onClick={() => setEditing(!editing)} title="Agrupar, cambiar de tipo o borrar categorías">
           <Pencil size={14} /> {editing ? 'Listo' : 'Organizar'}

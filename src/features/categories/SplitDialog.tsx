@@ -1,28 +1,32 @@
 import clsx from 'clsx'
-import { ChevronDown, Search, Split } from 'lucide-react'
+import { ArrowRight, ChevronDown, Search, Split } from 'lucide-react'
 import { useDeferredValue, useMemo, useState } from 'react'
 import { useCategories, useRawMovements } from '../../data/hooks'
-import { splitCategory, undoCategoryChange } from '../../data/repo'
+import { moveToCategory, splitCategory, undoCategoryChange } from '../../data/repo'
 import { normalizeKey } from '../../lib/text'
 import { splitGroups, type SplitGroup } from '../../model/categoryOps'
 import type { CatStats } from '../../model/categoryStats'
 import { userNote } from '../../model/concept'
+import { ruleAppliesTo } from '../../model/rules'
 import { fmtDate } from '../../model/format'
 import type { Category, Kind, Movement } from '../../model/types'
 import { useUI } from '../../store/ui'
-import { Button, Modal, Money } from '../../ui/components/primitives'
+import { Button, Modal, Money, Segmented } from '../../ui/components/primitives'
 import { CategoryIcon } from '../../ui/icons'
 import { CategoryPicker } from './CategoryPicker'
+import { CategorySelect } from './CategorySelect'
 import { flattenTree } from './tree'
 
 const PAGE = 40
 
-/** Sacar una categoría nueva de otra: se marcan los comercios (o los movimientos sueltos) que pasan; el resto se queda. */
+/** Pasar movimientos de una categoría a otra, nueva o de las que ya hay: se marcan los comercios (o los movimientos sueltos) que pasan; el resto se queda. */
 export function SplitDialog({ kind, stats, onClose }: { kind: Kind; stats: Map<string, CatStats>; onClose: () => void }) {
   const categories = useCategories()
   const { movements } = useRawMovements()
   const toast = useUI((s) => s.toast)
   const [id, setId] = useState<string | null>(null)
+  const [mode, setMode] = useState<'existing' | 'new'>('existing')
+  const [to, setTo] = useState('')
   const [name, setName] = useState('')
   const [moving, setMoving] = useState<ReadonlySet<string>>(new Set())
   const [query, setQuery] = useState('')
@@ -31,7 +35,7 @@ export function SplitDialog({ kind, stats, onClose }: { kind: Kind; stats: Map<s
   const [busy, setBusy] = useState(false)
 
   const options = useMemo(
-    () => flattenTree(categories.filter((c) => c.kind === kind)).flatMap(({ category: c }) => ((stats.get(c.id)?.count ?? 0) > 1 ? [c] : [])),
+    () => flattenTree(categories.filter((c) => c.kind === kind)).flatMap(({ category: c }) => ((stats.get(c.id)?.count ?? 0) > 0 ? [c] : [])),
     [categories, kind, stats],
   )
   const cat = categories.find((c) => c.id === id)
@@ -47,15 +51,25 @@ export function SplitDialog({ kind, stats, onClose }: { kind: Kind; stats: Map<s
   const sum = (ms: Movement[]) => ms.reduce((n, m) => n + m.amount, 0)
   const stay = own.length - moved.length
   const taken = categories.some((c) => c.kind === kind && normalizeKey(c.name) === normalizeKey(name))
+  const target = categories.find((c) => c.id === to && c.id !== id)
+  const isNew = mode === 'new'
   const missing = !moved.length
-    ? 'Marca lo que pasa a la nueva.'
-    : !stay
-      ? `Deja algo en «${cat?.name}»: para llevártelo todo, basta con cambiarle el nombre.`
-      : !name.trim()
-        ? 'Ponle nombre a la nueva.'
-        : taken
-          ? `Ya tienes una categoría «${name.trim()}».`
+    ? 'Marca los movimientos que pasan.'
+    : !isNew
+      ? !target
+        ? 'Elige a qué categoría pasan.'
+        : moved.some((m) => !ruleAppliesTo(target.kind, m.kind, m.amount))
+          ? target.kind === 'expense'
+            ? 'A una categoría de gasto solo puede pasar dinero que sale.'
+            : 'A una categoría de ingreso solo puede pasar dinero que entra.'
           : ''
+      : !stay
+        ? `Deja algo en «${cat?.name}»: para llevártelo todo, basta con cambiarle el nombre.`
+        : !name.trim()
+          ? 'Ponle nombre a la nueva.'
+          : taken
+            ? `Ya tienes una categoría «${name.trim()}».`
+            : ''
 
   const set = (ms: Movement[], on: boolean) =>
     setMoving((old) => {
@@ -67,6 +81,7 @@ export function SplitDialog({ kind, stats, onClose }: { kind: Kind; stats: Map<s
     })
   const pick = (next: string | null) => {
     setId(next)
+    setTo('')
     setMoving(new Set())
     setQuery('')
     setOpen(null)
@@ -77,12 +92,9 @@ export function SplitDialog({ kind, stats, onClose }: { kind: Kind; stats: Map<s
     if (!cat || missing || busy) return
     setBusy(true)
     try {
-      const change = await splitCategory(
-        cat.id,
-        moved.map((m) => m.id),
-        name,
-      )
-      toast(`«${name.trim()}» creada con ${count(moved.length)}`, 'ok', {
+      const ids = moved.map((m) => m.id)
+      const change = isNew ? await splitCategory(cat.id, ids, name) : await moveToCategory(cat.id, ids, to)
+      toast(isNew ? `«${name.trim()}» creada con ${count(ids.length)}` : `${count(ids.length)} a «${target!.name}»`, 'ok', {
         label: 'Deshacer',
         run: () => void undoCategoryChange(change).then(() => toast(`Todo vuelve a «${cat.name}»`)),
       })
@@ -98,7 +110,7 @@ export function SplitDialog({ kind, stats, onClose }: { kind: Kind; stats: Map<s
       open
       wide
       onClose={onClose}
-      title={cat ? `Dividir «${cat.name}»` : 'Dividir una categoría'}
+      title={cat ? `Mover desde «${cat.name}»` : 'Mover o dividir'}
       dirty={moved.length > 0}
       footer={
         <>
@@ -112,7 +124,8 @@ export function SplitDialog({ kind, stats, onClose }: { kind: Kind; stats: Map<s
           </Button>
           {cat && (
             <Button variant="primary" disabled={!!missing || busy} onClick={() => void save()}>
-              <Split size={15} /> Dividir
+              {isNew ? <Split size={15} /> : <ArrowRight size={15} />}{' '}
+              {isNew ? 'Dividir' : moved.length ? `Mover ${moved.length.toLocaleString('es-ES')}` : 'Mover'}
             </Button>
           )}
         </>
@@ -120,26 +133,46 @@ export function SplitDialog({ kind, stats, onClose }: { kind: Kind; stats: Map<s
     >
       {!cat ? (
         <>
-          <p className="mb-3 text-sm text-ink-muted">¿De cuál quieres sacar una nueva?</p>
+          <p className="mb-3 text-sm text-ink-muted">¿De qué categoría quieres sacar movimientos?</p>
           <CategoryPicker options={options} stats={stats} picked={[]} onToggle={pick} />
         </>
       ) : (
         <div className="grid gap-3">
+          <Segmented<'existing' | 'new'>
+            value={mode}
+            onChange={setMode}
+            className="mb-3 justify-self-start"
+            options={[
+              { value: 'existing', label: 'A otra categoría' },
+              { value: 'new', label: 'A una nueva' },
+            ]}
+          />
           <div className="sticky -top-4 z-10 -mx-5 -mt-4 grid grid-cols-2 gap-2 bg-surface-solid px-5 py-3">
             <Side icon={cat.icon} title={<span className="block truncate py-1.5 text-sm font-medium">{cat.name}</span>} label="Se quedan" n={stay}>
               <Money value={sum(own) - sum(moved)} kind={kind} />
             </Side>
             <Side
               active
-              icon="Sparkles"
+              icon={isNew ? 'Sparkles' : (target?.icon ?? 'CircleDashed')}
               title={
-                <input
-                  className="field h-9"
-                  placeholder="Nombre nuevo"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  aria-label="Nombre de la categoría nueva"
-                />
+                !isNew ? (
+                  <CategorySelect
+                    value={to}
+                    onChange={setTo}
+                    kinds={kind === 'transfer' ? ['transfer', 'expense', 'income'] : [kind, 'transfer']}
+                    exclude={[cat.id]}
+                    placeholder="Elige categoría…"
+                    aria-label="Categoría a la que pasan"
+                  />
+                ) : (
+                  <input
+                    className="field h-9"
+                    placeholder="Nombre nuevo"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    aria-label="Nombre de la categoría nueva"
+                  />
+                )
               }
               label="Pasan"
               n={moved.length}
