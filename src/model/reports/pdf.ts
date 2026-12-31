@@ -83,8 +83,12 @@ function kpis(L: Layout, s: KpisSection) {
   const cols = L.width > 600 ? 4 : 3
   const gap = 10
   const w = (L.width - gap * (cols - 1)) / cols
-  const hasSub = s.items.some((k) => k.sub)
-  const h = hasSub ? 62 : 50
+  // Hasta dos líneas de aclaración: en una, la mitad de las frases se quedarían cortadas.
+  const notes = s.items.map((k) => {
+    const lines = k.sub ? wrapText(k.sub, 'regular', 7.2, w - 20) : []
+    return lines.length > 2 ? [lines[0], fitText(lines.slice(1).join(' '), 'regular', 7.2, w - 20)] : lines
+  })
+  const h = 50 + [0, 12, 21][Math.max(...notes.map((n) => n.length))]
   for (let i = 0; i < s.items.length; i += cols) {
     L.ensure(h)
     s.items.slice(i, i + cols).forEach((k, j) => {
@@ -93,7 +97,7 @@ function kpis(L: Layout, s: KpisSection) {
       L.text(fitText(k.label.toUpperCase(), 'bold', 6.8, w - 20), x + 10, L.y + 15, 6.8, { font: 'bold', color: FAINT })
       const value = formatCell(k.value, k.type, L.fmt)
       L.text(fitText(value, 'bold', 15, w - 20), x + 10, L.y + 35, 15, { font: 'bold', color: TONE[k.tone ?? 'neutral'] })
-      if (k.sub) L.text(fitText(k.sub, 'regular', 7.2, w - 20), x + 10, L.y + 50, 7.2, { color: MUTED })
+      notes[i + j].forEach((line, n) => L.text(line, x + 10, L.y + 50 + n * 9, 7.2, { color: MUTED }))
     })
     L.y += h + gap
   }

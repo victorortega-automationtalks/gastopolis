@@ -2,7 +2,7 @@ import clsx from 'clsx'
 import { Check, ChevronDown, Clock3 } from 'lucide-react'
 import { memo, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { withAlpha } from '../../lib/color'
-import type { CategoryOption, ClassifyRow } from '../../model/classify'
+import { kindsFor, type CategoryOption, type ClassifyRow } from '../../model/classify'
 import { displayName } from '../../model/concept'
 import { fmtDate } from '../../model/format'
 import type { Category } from '../../model/types'
@@ -143,7 +143,7 @@ export const Row = memo(function Row({
               <CategorySelect
                 className="w-full self-center sm:w-72"
                 value=""
-                kinds={[r.kind, 'transfer']}
+                kinds={kindsFor(r.kind)}
                 placeholder="Elige categoría…"
                 aria-label={`Categoría de ${name}`}
                 onChange={(id) => id && onPick(r, { categoryId: id, name: catMap.get(id)?.name ?? 'su categoría' })}
@@ -173,6 +173,9 @@ export const Row = memo(function Row({
       </div>
       {open && (
         <div className="fade-in grid gap-2 px-3 pb-3">
+          {r.kind === 'income' && (
+            <p className="text-xs text-ink-muted">¿Te devuelven algo que pagaste? Pon la categoría de aquel gasto: se resta de ahí y no cuenta como ingreso.</p>
+          )}
           <Breakdown ids={r.ids} title={name} />
           {onSkip && (
             <Button size="sm" variant="ghost" className="justify-self-start" onClick={() => onSkip(r)}>

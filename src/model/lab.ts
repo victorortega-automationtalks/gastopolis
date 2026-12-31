@@ -70,10 +70,10 @@ export function baselineFrom(movements: Movement[], categories: Category[], asOf
   let setAside = 0
   for (const m of movements) {
     if (!inWindow.has(m.date.slice(0, 7))) continue
-    if (m.kind === 'income') income += Math.abs(m.amount)
+    if (m.kind === 'income') income += m.amount
     else if (m.kind === 'expense') {
       const id = root(m.categoryId)
-      expenseByCat.set(id, (expenseByCat.get(id) ?? 0) + Math.abs(m.amount))
+      expenseByCat.set(id, (expenseByCat.get(id) ?? 0) - m.amount)
     } else setAside -= m.amount
   }
   const k = Math.max(1, months.length)
@@ -86,7 +86,7 @@ export function baselineFrom(movements: Movement[], categories: Category[], asOf
 export function leverMonthly(base: Baseline, l: Lever): number {
   switch (l.type) {
     case 'cut':
-      return (base.expenseByCat.get(l.categoryId) ?? 0) * Math.min(1, Math.max(0, l.pct))
+      return Math.max(0, base.expenseByCat.get(l.categoryId) ?? 0) * Math.min(1, Math.max(0, l.pct))
     case 'cap':
       return Math.max(0, (base.expenseByCat.get(l.categoryId) ?? 0) - Math.max(0, l.amount))
     case 'cancel':

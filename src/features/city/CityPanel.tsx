@@ -5,6 +5,7 @@ import { useMemo } from 'react'
 import { useCategoryMap, useSettings } from '../../data/hooks'
 import { withAlpha } from '../../lib/color'
 import { ColumnChart } from '../../ui/charts/Charts'
+import { isReturned, shareOf, weigh } from '../../model/aggregate'
 import { fmtDate, fmtMoney, fmtMonth, fmtPercent } from '../../model/format'
 import { movementsOf, type CityNode } from '../../model/hierarchy'
 import { monthKey } from '../../model/period'
@@ -22,7 +23,7 @@ const TYPE_LABEL: Record<CityNode['type'], string> = {
 /** Meses consecutivos entre el primero y el último, con ceros en los huecos. */
 function monthlySeries(node: CityNode) {
   const sums = new Map<string, number>()
-  for (const m of movementsOf(node)) sums.set(monthKey(m.date), (sums.get(monthKey(m.date)) ?? 0) + Math.abs(m.amount))
+  for (const m of movementsOf(node)) sums.set(monthKey(m.date), (sums.get(monthKey(m.date)) ?? 0) + weigh(m))
   const keys = [...sums.keys()].sort()
   if (!keys.length) return []
   const out: { month: string; value: number }[] = []
@@ -68,11 +69,12 @@ export function CityPanel({
         .slice(0, 40),
     [node],
   )
+  const back = useMemo(() => movementsOf(node).reduce((a, m) => a + (isReturned(m) ? m.amount : 0), 0), [node])
   const children = node.children ?? []
   const maxChild = Math.max(1e-9, ...children.map((c) => c.value))
   const money = (v: number, compact = false) => fmtMoney(v, { currency: settings.currency, locale: settings.locale, compact })
   const months = series.length || 1
-  const share = parent && parent.value > 0 ? node.value / parent.value : null
+  const share = parent ? shareOf((parent.children ?? []).map((c) => c.value))(node.value) : null
 
   if (node.movement) {
     const m = node.movement
@@ -106,6 +108,7 @@ export function CityPanel({
         <div className="col-span-2">
           <div className="text-[11px] tracking-wider text-ink-faint uppercase">Total</div>
           <div className="num text-2xl font-semibold">{money(node.value)}</div>
+          {back > 0 && <div className="text-xs text-ink-muted">Con {money(back)} que te han devuelto, ya restados</div>}
         </div>
         <div>
           <div className="text-[11px] tracking-wider text-ink-faint uppercase">Movimientos</div>
@@ -165,14 +168,14 @@ export function CityPanel({
                 >
                   <span
                     className="absolute inset-y-0 left-0 rounded-md"
-                    style={{ width: `${(c.value / maxChild) * 100}%`, background: withAlpha(c.color, 0.14) }}
+                    style={{ width: `${Math.max(0, c.value / maxChild) * 100}%`, background: withAlpha(c.color, 0.14) }}
                   />
                   <span className="relative h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: c.color }} />
                   <span className="relative min-w-0 flex-1 truncate">
                     {c.movement && <span className="num mr-1.5 text-xs text-ink-faint">{fmtDate(shownDate(c.movement), false)}</span>}
                     {c.label}
                   </span>
-                  <span className="num relative text-xs text-ink-muted">{money(c.value)}</span>
+                  <span className={clsx('num relative text-xs', c.value < 0 ? 'text-income' : 'text-ink-muted')}>{money(c.value)}</span>
                   {c.children?.length ? <ChevronRight size={14} className="relative text-ink-faint" /> : null}
                 </button>
               </li>

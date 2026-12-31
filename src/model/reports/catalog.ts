@@ -67,7 +67,7 @@ export const REPORTS: ReportInfo[] = [
   {
     id: 'movements',
     title: 'Listado de movimientos',
-    blurb: 'Todos los movimientos del periodo, con su categoría y notas.',
+    blurb: 'Todos los movimientos del periodo, con su categoría, su cuenta y sus notas.',
     period: 'range',
     categories: true,
   },

@@ -2,7 +2,7 @@ import { db } from '../data/db'
 import { applyBankSync, bankFallbacks, createAccount, ensureAutoCategory, markRefunds, updateBankLink } from '../data/repo'
 import { errorMessage } from '../lib/errors'
 import { newId } from '../lib/id'
-import { autoContext, classify } from '../model/autocat'
+import { autoContext } from '../model/autocat'
 import { isoOf } from '../model/period'
 import { refundPairs, REFUND_DAYS } from '../model/refunds'
 import { compileRules } from '../model/rules'
@@ -10,7 +10,6 @@ import type { BankLink, BankSecret, Movement } from '../model/types'
 import { bankAuthWindow, bankRequest, bankSupported, openExternal } from '../platform'
 import { ebClient, EbError, parseCallback, type Aspsp, type EbClient, type EbSession, type EbTransport } from './enablebanking'
 import {
-  categorize,
   consentLimit,
   consentUntil,
   fetchRange,
@@ -21,7 +20,7 @@ import {
   toDrafts,
   type Categorizer,
   type OfferedAccount,
-  saysMore,
+  wantedAuto,
 } from './sync'
 
 export { offeredAccounts, type OfferedAccount } from './sync'
@@ -105,27 +104,23 @@ export async function syncAccount(accountId: string, opts: { manual?: boolean } 
       db.accounts.toArray(),
     ])
     const history = [...existing].sort((a, b) => (a.date < b.date ? 1 : -1))
-    const base: Categorizer = { rules: compileRules(rules, categories), categories, history, fallback }
     // Clasificación automática para lo que tus reglas y tu historial no resuelven: pistas de todo lo que hay (tu
     // nombre, quién te paga) y solo se crean las categorías que de verdad se van a usar.
     const ctx = autoContext([...existing, ...drafts])
     const ids = new Map<string, string>()
-    const reserve = new Set([fallback.expense, fallback.income])
+    const base: Categorizer = { rules: compileRules(rules, categories), categories, history, fallback, auto: { ctx, ids } }
+    const have = new Set(existing.map((m) => m.externalId))
     for (const d of drafts) {
-      const auto = classify(d, ctx)
-      if (!auto || ids.has(auto.key)) continue
-      const now = categorize(d, base).id
-      if (reserve.has(now) || (saysMore(auto, now, categories) && !base.rules.categoryFor(d.concept, 'expense', d.amount)))
-        ids.set(auto.key, await ensureAutoCategory(auto))
+      const auto = have.has(d.externalId) ? undefined : wantedAuto(d, base)
+      if (auto && !ids.has(auto.key)) ids.set(auto.key, await ensureAutoCategory(auto))
     }
-    const cats = ids.size ? await db.categories.toArray() : categories
-    const plan = reconcile(drafts, account, existing, accounts, { ...base, categories: cats, auto: { ctx, ids } })
+    const plan = reconcile(drafts, account, existing, accounts, ids.size ? { ...base, categories: await db.categories.toArray() } : base)
     for (const m of plan.added) m.id = newId()
     // Traspasos entre cuentas propias: lo nuevo contra lo reciente de todas las cuentas del banco.
     const banks = new Set(accounts.filter((a) => a.bank).map((a) => a.id))
     const added = new Set(plan.added.map((m) => m.id))
     const recent: Movement[] = [...existing.filter((m) => m.accountId && banks.has(m.accountId) && m.date >= range.dateFrom), ...plan.added]
-    const pairs = internalTransfers(recent, banks).filter(([a, b]) => added.has(a) || added.has(b))
+    const pairs = internalTransfers(recent, banks, ctx).filter(([a, b]) => added.has(a) || added.has(b))
     await applyBankSync(
       account.id,
       plan,

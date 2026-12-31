@@ -157,7 +157,7 @@ describe('sincronización: del banco a movimientos', () => {
     expect(plan.through).toBe('2026-10-10')
   })
 
-  it('categoriza con las reglas, luego con el historial; una devolución no acaba como gasto positivo', () => {
+  it('categoriza con las reglas, luego con el historial; lo que devuelve un comercio resta de donde fue la compra', () => {
     const rules: Rule[] = [
       { id: 'r', name: 'mercadona', matchType: 'contains', pattern: 'mercadona', set: { categoryId: 'super' }, priority: 0, enabled: true },
     ]
@@ -176,9 +176,47 @@ describe('sincronización: del banco a movimientos', () => {
     expect(plan.added.map((m) => [m.categoryId, m.amount])).toEqual([
       ['super', -50],
       ['super', -20],
-      ['otros-ing', 20],
+      ['super', 20],
       ['super', -31],
     ])
+    expect(plan.added[2]).toMatchObject({ kind: 'expense', amount: 20 })
+  })
+
+  it('un ingreso grande de donde compras no se da por devolución, y un pago entre personas no hereda por parecerse', () => {
+    const history = [
+      mv({ id: 'h', date: '2026-09-01', amount: -30, concept: 'Zurba', conceptKey: 'zurba', categoryId: 'super' }),
+      mv({ id: 'h2', date: '2026-09-01', amount: 30, concept: 'INGRESO BIZUM', conceptKey: 'ingreso bizum', categoryId: 'nomina' }),
+      mv({
+        id: 'h3',
+        date: '2026-09-01',
+        amount: 30,
+        concept: 'INGRESO BIZUM - Sin concepto',
+        conceptKey: 'ingreso bizum - sin concepto',
+        categoryId: 'nomina',
+      }),
+    ]
+    const of = (concept: string, amount: number) => categorize({ date: '2026-10-02', externalId: 'x', concept, amount }, categorizer(history)).id
+    expect(of('ZURBA', 1500)).toBe('otros-ing')
+    expect(of('ZURBA', 25)).toBe('super')
+    expect(of('INGRESO BIZUM - para el regalo', 9)).toBe('otros-ing')
+    // «Sin concepto» no se parece a nada, ni a otro «Sin concepto».
+    expect(of('INGRESO BIZUM - Sin concepto', 9)).toBe('otros-ing')
+  })
+
+  it('tras una devolución, lo siguiente que compras ahí es un gasto; y una compra no hereda un traspaso mal emparejado', () => {
+    const cats = [...categories, { ...cat('dev', 'transfer'), name: 'Compras devueltas' }]
+    const history = [
+      mv({ id: 'a', date: '2026-09-05', amount: -30, concept: 'Zurba', conceptKey: 'zurba', categoryId: 'dev', kind: 'transfer' }),
+      mv({ id: 'b', date: '2026-08-05', amount: -30, concept: 'Zurba', conceptKey: 'zurba', categoryId: 'super' }),
+      mv({ id: 'c', date: '2026-08-05', amount: -8, concept: 'Trinco Musica', conceptKey: 'trinco musica', categoryId: 'traspasos', kind: 'transfer' }),
+      mv({ id: 'd', date: '2026-08-05', amount: -8, concept: 'Bono Ahorro', conceptKey: 'bono ahorro', categoryId: 'traspasos', kind: 'transfer' }),
+    ]
+    const base = { ...categorizer(history), categories: cats, fallback: { expense: 'sin', income: 'otros-ing', transfer: 'traspasos' } }
+    const of = (concept: string, amount = -9) => categorize({ date: '2026-10-02', externalId: 'x', concept, amount }, base).id
+    expect(of('Zurba')).toBe('super')
+    expect(of('Trinco Musica \\zurbalejos\\es2610012030')).toBe('sin')
+    // Lo que sí puede ser un traspaso, sigue siéndolo.
+    expect(of('Bono Ahorro 12')).toBe('traspasos')
   })
 
   it('un comercio nuevo no hereda la categoría de otro solo por empezar igual, y sí la nota de los iguales', () => {
@@ -250,7 +288,28 @@ describe('sincronización: del banco a movimientos', () => {
       mv({ id: 'otro', date: '2026-10-06', amount: 300, accountId: 'bbva' }),
       mv({ id: 'efectivo', date: '2026-10-05', amount: -300, accountId: 'cash' }),
     ]
-    expect(internalTransfers(ms, new Set(['bbva', 'revolut']))).toEqual([['sale', 'entra']])
+    expect(internalTransfers(ms, new Set(['bbva', 'revolut']), autoContext([]))).toEqual([['sale', 'entra']])
+  })
+
+  it('que coincida el importe no basta: una compra o un Bizum no son un traspaso', () => {
+    const ctx = { ...autoContext([]), selfTokens: ['ana', 'garcia'] }
+    const pair = (out: string, back: string, extra: Partial<Movement> = {}) =>
+      internalTransfers(
+        [
+          mv({ id: 'sale', date: '2026-10-05', amount: -50, accountId: 'bbva', concept: out }),
+          mv({ id: 'entra', date: '2026-10-06', amount: 50, accountId: 'revolut', concept: back, ...extra }),
+        ],
+        new Set(['bbva', 'revolut']),
+        ctx,
+      ).length
+    expect(pair('Trinco Festival Zurbalejos 000000001', 'INGRESO BIZUM - cena')).toBe(0)
+    expect(pair('Ana Garcia', 'INGRESO BIZUM - cena')).toBe(0)
+    expect(pair('Transferencia Luis Garcia', 'Payment from Ana Garcia')).toBe(0)
+    expect(pair('Trinco', 'Zurbalejos')).toBe(0)
+    expect(pair('Ana Garcia', 'Zurbalejos')).toBe(1)
+    expect(pair('Trinco', 'Zurbalejos', { notes: 'TRANSFERENCIA RECIBIDA ZURBALEJOS' })).toBe(1)
+    // Si un lado ya es ahorro y el otro no se reconoce, también son pareja: si no, el que entra contaría como ingreso.
+    expect(pair('Ana Garcia', 'Zurbalejos', { kind: 'transfer', categoryId: 'ahorro' })).toBe(1)
   })
 
   it('enmascara el IBAN', () => {

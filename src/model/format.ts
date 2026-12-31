@@ -42,6 +42,9 @@ export function savingsPhrase(rate: number, locale = 'es-ES'): string {
   return rate >= 0 ? `Ahorras el ${fmtPercent(rate, locale)} de lo que entra` : `Gastas un ${fmtPercent(-rate, locale)} más de lo que entra`
 }
 
+/** «Regalos», «Regalos y Ocio» o «Regalos y otras 3»: categorías en una frase, la primera la que más cuenta. */
+export const namesPhrase = (names: string[]) => (names.length > 2 ? `${names[0]} y otras ${names.length - 1}` : names.join(' y '))
+
 const MONTHS_SHORT = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
 const MONTHS_LONG = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 

@@ -44,6 +44,9 @@ export function displayName(concept: string): string {
   return /\p{L}/u.test(s) ? s : concept.trim()
 }
 
+/** Una compra con tarjeta, por cómo la escribe el banco: «Bazar Sol \\cuenca\\es2512…» o «Bazar Sol Cuenca 010012345». */
+export const isCardPurchase = (concept: string) => /\\[a-z]{2}\d{6,}\s*$|\p{L}\s+\d{9}\s*$/iu.test(concept)
+
 /** Mismo nombre y mismo importe: lo que comparte una nota «para todos los iguales». */
 export const sameKey = (m: Pick<Movement, 'concept' | 'amount'>) => `${normalizeKey(displayName(m.concept))}|${Math.round(m.amount * 100)}`
 

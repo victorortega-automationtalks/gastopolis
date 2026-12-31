@@ -1,3 +1,4 @@
+import { weigh } from './aggregate'
 import { rootIndex } from './series'
 import type { Category, Movement } from './types'
 
@@ -44,6 +45,9 @@ const OTHER = '#8b8fa8'
  * categoría de ahorro o inversión, y lo que sobra). El dinero no lleva etiqueta: cada fuente se reparte entre los
  * destinos en proporción a lo que pesa cada destino. Si se gasta más de lo que entra, el hueco aparece como fuente
  * («Gastado de más»).
+ *
+ * «Gastos» es lo que pagas tú: con lo devuelto ya restado, como en el resto de la app. Si en alguna categoría ha vuelto
+ * más de lo que salió (los Bizum que te mandan, por ejemplo), ese dinero paga parte de las demás y sale a su lado.
  */
 export function moneyFlow(movements: Movement[], categories: Category[], opts: FlowOptions): MoneyFlow {
   const { splitExpenses = false, maxSources = 5, maxExpenses = 6 } = opts
@@ -54,8 +58,8 @@ export function moneyFlow(movements: Movement[], categories: Category[], opts: F
   const transfer = new Map<string, number>()
   for (const m of movements) {
     const id = root(m.categoryId)
-    if (m.kind === 'income') income.set(id, (income.get(id) ?? 0) + Math.abs(m.amount))
-    else if (m.kind === 'expense') expense.set(id, (expense.get(id) ?? 0) + Math.abs(m.amount))
+    if (m.kind === 'income') income.set(id, (income.get(id) ?? 0) + weigh(m))
+    else if (m.kind === 'expense') expense.set(id, (expense.get(id) ?? 0) + weigh(m))
     // Transferencia negativa = dinero apartado (destino); positiva = sacado de ahí (fuente).
     else transfer.set(id, (transfer.get(id) ?? 0) - m.amount)
   }
@@ -91,7 +95,12 @@ export function moneyFlow(movements: Movement[], categories: Category[], opts: F
     0,
     'Otros',
   )
+  const spent = [...expense].filter(([, v]) => v > 0)
+  const gross = spent.reduce((a, [, v]) => a + v, 0)
   const expenseTotal = [...expense.values()].reduce((a, b) => a + b, 0)
+  /** Lo devuelto que no cabe en su categoría: paga parte de lo gastado en las demás. */
+  const back = Math.min(gross, gross - expenseTotal)
+  if (expenseTotal < -0.005) sources.push({ id: '0:devuelto', label: 'Devuelto', color: opts.leftoverColor, icon: 'Undo2', value: -expenseTotal, column: 0 })
   const dests: FlowNode[] = [...transfer].filter(([, v]) => v > 0).map(([id, v]) => node(id, v, 1, 'transfer'))
   if (expenseTotal > 0)
     dests.unshift({ id: '1:gastos', label: 'Gastos', color: opts.expenseColor, icon: 'Receipt', value: expenseTotal, column: 1, kind: 'expense' })
@@ -108,15 +117,20 @@ export function moneyFlow(movements: Movement[], categories: Category[], opts: F
   if (total > 0) for (const s of sources) for (const d of dests) links.push({ source: s.id, target: d.id, value: (s.value * d.value) / total })
 
   const nodes = [...sources, ...dests]
-  if (splitExpenses && expenseTotal > 0) {
+  if (splitExpenses && gross > 0) {
     const cats = top(
-      [...expense].filter(([, v]) => v > 0).map(([id, v]) => node(id, v, 2, 'expense')),
+      spent.map(([id, v]) => node(id, v, 2, 'expense')),
       maxExpenses,
       2,
       'Otras',
     )
+    const payers: [string, number][] = expenseTotal > 0 ? [['1:gastos', expenseTotal / gross]] : []
+    if (back > 0.005) {
+      nodes.push({ id: '1:devuelto', label: 'Devuelto', color: opts.leftoverColor, icon: 'Undo2', value: back, column: 1 })
+      payers.push(['1:devuelto', back / gross])
+    }
     nodes.push(...cats)
-    for (const c of cats) links.push({ source: '1:gastos', target: c.id, value: c.value })
+    for (const [source, share] of payers) for (const c of cats) links.push({ source, target: c.id, value: c.value * share })
   }
   return { nodes, links, total }
 }

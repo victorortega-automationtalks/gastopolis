@@ -70,7 +70,7 @@ export function monthClose(movements: Movement[], categories: Category[], goals:
 
   // Lo mejor: la categoría que más bajó; si ninguna, lo que quedó; si no, los días tranquilos.
   const down = [...pace].sort((a, b) => a.diff - b.diff)[0]
-  const spendDays = new Set(inMonth.filter((m) => m.kind === 'expense').map((m) => m.date)).size
+  const spendDays = new Set(inMonth.filter((m) => m.kind === 'expense' && m.amount < 0).map((m) => m.date)).size
   const quiet = +end.slice(8, 10) - spendDays
   let best: CloseBest
   if (down && notable(-down.diff, down.usual)) best = { type: 'category', categoryId: down.id, name: nameOf(down.id), less: round2(-down.diff) }

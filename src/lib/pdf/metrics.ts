@@ -87,7 +87,8 @@ export function wrapText(s: string, font: FontName, size: number, max: number): 
   const lines: string[] = []
   for (const para of s.split('\n')) {
     let line = ''
-    for (const word of para.split(/\s+/).filter(Boolean)) {
+    // El espacio duro de «1.234,56 €» no parte: la cifra y su moneda van juntas.
+    for (const word of para.split(/[^\S\u00a0\u202f]+/).filter(Boolean)) {
       const next = line ? line + ' ' + word : word
       if (textWidth(next, font, size) <= max || !line) line = next
       else {

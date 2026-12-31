@@ -37,6 +37,29 @@ describe('reglas', () => {
     expect(ruleMatcher({ matchType: 'regex', pattern: '^(lidl|mercadona)' })('Mercadona Centro')).toBe(true)
   })
 
+  it('«contiene» va por palabras: desde donde empieza una y, si es corta, entera', () => {
+    const has = (pattern: string, concept: string) => ruleMatcher({ matchType: 'contains', pattern })(concept)
+    expect(has('uber', 'Uber *Trip')).toBe(true)
+    expect(has('uber', 'PAGO BIZUM - Tuberías')).toBe(false)
+    expect(has('zara', 'ZARA.COM')).toBe(true)
+    expect(has('zara', 'Hotel Zaragoza')).toBe(false)
+    // Una palabra larga puede venir con algo pegado detrás.
+    expect(has('repsol', 'Repsolgas Getafe')).toBe(true)
+    expect(has('gasolinera el cruce', 'E.S. Gasolinera El Cruce 24h')).toBe(true)
+    // Lo que se escribe se busca tal cual, aunque tenga signos.
+    expect(has('c&a', 'C&A Madrid')).toBe(true)
+    expect(has('(zurba', 'Tienda (Zurba)')).toBe(true)
+  })
+
+  it('una regla a donde queda lo que te devuelven vale para lo que entra, nunca para lo que pagas', () => {
+    const cats = [cat('Bizum recibidos', 'expense'), cat('cenas', 'expense')]
+    const c = compileRules([rule('bizum', 'Bizum recibidos')], cats)
+    expect(c.categoryFor('Bizum de Luis', 'income', 20)).toBe('Bizum recibidos')
+    expect(c.categoryFor('Bizum a Luis', 'expense', -20)).toBeUndefined()
+    // Las demás de gasto siguen sin llevarse un ingreso.
+    expect(compileRules([rule('bizum', 'cenas')], cats).categoryFor('Bizum de Luis', 'income', 20)).toBeUndefined()
+  })
+
   it('una regex inválida no coincide con nada y se detecta', () => {
     expect(isValidRegex('(abc')).toBe(false)
     expect(ruleMatcher({ matchType: 'regex', pattern: '(abc' })('abc')).toBe(false)

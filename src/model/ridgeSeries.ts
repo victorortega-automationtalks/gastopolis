@@ -1,3 +1,4 @@
+import { weigh } from './aggregate'
 import { fmtDate, fmtMonth } from './format'
 import { shiftDays } from './period'
 import { rootIndex, type CategorySeries } from './series'
@@ -66,7 +67,7 @@ export function seriesByBucket(movements: Movement[], categories: Category[], ki
       }
       rows.set(id, row)
     }
-    const v = Math.abs(m.amount)
+    const v = weigh(m)
     row.values[frameIndexOf(frames, m.date)] += v
     row.total += v
   }

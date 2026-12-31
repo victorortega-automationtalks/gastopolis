@@ -1,4 +1,5 @@
 import { normalizeKey } from '../lib/text'
+import { returnCategoryIds } from './autocat'
 import type { Category, Kind, Movement, Rule } from './types'
 
 export const MATCH_LABEL: Record<Rule['matchType'], string> = {
@@ -7,12 +8,26 @@ export const MATCH_LABEL: Record<Rule['matchType'], string> = {
   regex: 'expresión regular',
 }
 
+/** Con estas letras o menos, la palabra entera: «zara» no es «Zaragoza». */
+const SHORT = 4
+
+/** «Contiene», por palabras: el texto empieza donde empieza una («uber» no es «Tuberías»). Sin lookbehind: hay iPhone que no lo entienden. */
+function containsMatcher(key: string): (concept: string) => boolean {
+  const last = /[a-z]+$/.exec(key)?.[0] ?? ''
+  const text = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(`${/^[a-z]/.test(key) ? '(?:^|[^a-z])' : ''}${text}${last && last.length <= SHORT ? '(?![a-z])' : ''}`)
+  return (c) => {
+    const k = normalizeKey(c)
+    return k.includes(key) && re.test(k)
+  }
+}
+
 /** Compila la condición de una regla. Una expresión regular inválida no coincide con nada (y la UI lo avisa). */
 export function ruleMatcher(rule: Pick<Rule, 'matchType' | 'pattern'>): (concept: string) => boolean {
   const key = normalizeKey(rule.pattern)
   if (!key) return () => false
   if (rule.matchType === 'equals') return (c) => normalizeKey(c) === key
-  if (rule.matchType === 'contains') return (c) => normalizeKey(c).includes(key)
+  if (rule.matchType === 'contains') return containsMatcher(key)
   try {
     const re = new RegExp(rule.pattern, 'i')
     return (c) => re.test(c) || re.test(normalizeKey(c))
@@ -45,14 +60,16 @@ export interface CompiledRules {
   categoryFor: (concept: string, kind: Kind, amount: number) => string | undefined
 }
 
-export function compileRules(rules: Rule[], categories: Pick<Category, 'id' | 'kind'>[]): CompiledRules {
+export function compileRules(rules: Rule[], categories: Pick<Category, 'id' | 'name' | 'kind'>[]): CompiledRules {
   const kindOf = new Map(categories.map((c) => [c.id, c.kind]))
+  // «Bizum recibidos» solo recibe: aunque sea de gasto (lo que entra resta), una regla suya no vale para lo que pagas.
+  const receives = returnCategoryIds(categories)
   const active = rules
     .filter((r) => r.enabled && r.set.categoryId && kindOf.has(r.set.categoryId))
     .sort((a, b) => a.priority - b.priority)
-    .map((r) => ({ rule: r, test: ruleMatcher(r), kind: kindOf.get(r.set.categoryId!)! }))
+    .map((r) => ({ id: r.set.categoryId!, test: ruleMatcher(r), kind: kindOf.get(r.set.categoryId!)!, receives: receives.has(r.set.categoryId!) }))
   return {
-    categoryFor: (concept, kind, amount) => active.find((a) => ruleAppliesTo(a.kind, kind, amount) && a.test(concept))?.rule.set.categoryId,
+    categoryFor: (concept, kind, amount) => active.find((a) => (a.receives ? amount > 0 : ruleAppliesTo(a.kind, kind, amount)) && a.test(concept))?.id,
   }
 }
 

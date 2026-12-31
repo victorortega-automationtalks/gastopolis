@@ -1,14 +1,15 @@
 import { nextColor, spreadColors } from '../lib/color'
 import { newId } from '../lib/id'
 import { normalizeKey } from '../lib/text'
-import { bankTextOf } from '../model/concept'
-import { signFor } from '../model/aggregate'
-import { findCategory, type AutoCategory } from '../model/autocat'
+import { bankTextOf, displayName } from '../model/concept'
+import { amountAs, isFromBank, signFor } from '../model/aggregate'
+import { findCategory, returnCategoryIds, type AutoCategory } from '../model/autocat'
 import { goalsAfterMerge, mergedBudget, parentsAfterMerge, rulesAfterSplit } from '../model/categoryOps'
 import type { Lever } from '../model/lab'
 import { REFUND_CATEGORY } from '../model/refunds'
+import type { ReviewPlan } from '../model/review'
 import { DEFAULT_SETTINGS, guessIcon } from '../model/defaults'
-import { previewRules, ruleAppliesTo } from '../model/rules'
+import { previewRules } from '../model/rules'
 import type {
   Account,
   AccountKind,
@@ -79,6 +80,8 @@ export async function applyImport(plan: ImportPlan): Promise<ImportResult> {
     const now = Date.now()
     const movements: Movement[] = []
     const byId = new Map(existing.map((c) => [c.id, c]))
+    // Donde queda lo que te devuelven, lo que entra sigue entrando: resta del gasto.
+    const returns = returnCategoryIds(existing)
     for (const r of plan.rows) {
       if (r.duplicate) continue
       const cat = (r.ruleCategoryId && byId.get(r.ruleCategoryId)) || sourceToCategory.get(r.categorySourceKey)
@@ -86,7 +89,7 @@ export async function applyImport(plan: ImportPlan): Promise<ImportResult> {
       movements.push({
         id: newId(),
         date: r.date,
-        amount: cat.kind === r.sourceKind ? r.amount : signFor(cat.kind, r.amount),
+        amount: cat.kind === r.sourceKind || (r.amount > 0 && returns.has(cat.id)) ? r.amount : signFor(cat.kind, r.amount),
         kind: cat.kind,
         concept: r.concept,
         conceptKey: r.conceptKey,
@@ -118,7 +121,10 @@ export async function undoImport(batchId: string): Promise<number> {
 
 export interface MovementInput {
   date: string
+  /** Sin signo (lo pone la categoría), salvo en transferencias. */
   amount: number
+  /** Dinero que vuelve: un gasto que te han devuelto o un ingreso que has devuelto tú. Resta en su categoría. */
+  back?: boolean
   concept: string
   categoryId: string
   notes?: string
@@ -127,6 +133,8 @@ export interface MovementInput {
   accountId?: string
 }
 
+const typedAmount = (kind: Kind, { amount, back }: MovementInput) => (back && kind !== 'transfer' ? -signFor(kind, amount) : signFor(kind, amount))
+
 export async function addMovement(input: MovementInput): Promise<string> {
   const cat = await db.categories.get(input.categoryId)
   if (!cat) throw new Error('Categoría inexistente')
@@ -134,7 +142,7 @@ export async function addMovement(input: MovementInput): Promise<string> {
   await db.movements.add({
     id,
     date: input.date,
-    amount: signFor(cat.kind, input.amount),
+    amount: typedAmount(cat.kind, input),
     kind: cat.kind,
     concept: input.concept.trim(),
     conceptKey: normalizeKey(input.concept),
@@ -149,11 +157,12 @@ export async function addMovement(input: MovementInput): Promise<string> {
 }
 
 export async function updateMovement(id: string, input: MovementInput): Promise<void> {
-  const cat = await db.categories.get(input.categoryId)
+  const [cat, prev] = await Promise.all([db.categories.get(input.categoryId), db.movements.get(id)])
   if (!cat) throw new Error('Categoría inexistente')
   await db.movements.update(id, {
     date: input.date,
-    amount: signFor(cat.kind, input.amount),
+    // Del banco, el sentido no se discute: lo que entró sigue entrando, sea cual sea la categoría.
+    amount: prev && isFromBank(prev) ? Math.sign(prev.amount) * Math.abs(input.amount) : typedAmount(cat.kind, input),
     kind: cat.kind,
     concept: input.concept.trim(),
     conceptKey: normalizeKey(input.concept),
@@ -164,16 +173,17 @@ export async function updateMovement(id: string, input: MovementInput): Promise<
   })
 }
 
-/** Cambia la categoría de varios movimientos; si cambia el tipo, ajusta el signo. */
-export async function recategorize(ids: string[], categoryId: string): Promise<void> {
+/**
+ * Cambia la categoría de varios movimientos. Si cambia el tipo, lo apuntado a mano o importado ajusta su signo (el banco
+ * nunca se equivoca de sentido); con `keepSign`, nada: lo que entró en una categoría de gasto resta.
+ */
+export async function recategorize(ids: string[], categoryId: string, { keepSign = false } = {}): Promise<void> {
   await db.transaction('rw', db.movements, db.categories, async () => {
     const cat = await db.categories.get(categoryId)
     if (!cat) throw new Error('Categoría inexistente')
     const ms = await db.movements.bulkGet(ids)
     await db.movements.bulkPut(
-      ms
-        .filter((m): m is Movement => !!m)
-        .map((m) => ({ ...m, categoryId, kind: cat.kind, amount: m.kind === cat.kind ? m.amount : signFor(cat.kind, m.amount) })),
+      ms.filter((m): m is Movement => !!m).map((m) => ({ ...m, categoryId, kind: cat.kind, amount: keepSign ? m.amount : amountAs(cat.kind, m) })),
     )
   })
 }
@@ -266,21 +276,24 @@ export async function updateCategory(
   await db.categories.update(id, patch)
 }
 
-/** Cambia el tipo de una categoría y de todos sus movimientos. Se desengancha de padre e hijos de otro tipo. */
-export async function setCategoryKind(id: string, kind: Kind): Promise<void> {
+/**
+ * Cambia el tipo de una categoría y de todos sus movimientos (con `keepSign`, sin tocar ningún importe). Se desengancha de
+ * padre e hijos de otro tipo.
+ */
+export async function setCategoryKind(id: string, kind: Kind, { keepSign = false } = {}): Promise<void> {
   await db.transaction('rw', db.categories, db.movements, async () => {
     const cat = await db.categories.get(id)
     if (!cat || cat.kind === kind) return
-    await db.categories.update(id, { kind, parentId: null })
-    await db.categories.where('parentId').equals(id).modify({ parentId: null })
-    await db.movements
-      .where('categoryId')
-      .equals(id)
-      .modify((m) => {
-        m.amount = signFor(kind, m.amount)
-        m.kind = kind
-      })
+    await turnCategory(id, kind)
+    const ms = await db.movements.where('categoryId').equals(id).toArray()
+    await db.movements.bulkPut(ms.map((m) => ({ ...m, kind, amount: keepSign ? m.amount : amountAs(kind, m) })))
   })
+}
+
+/** Solo la categoría: su tipo, y se desengancha de padre e hijos (los movimientos, aparte). */
+async function turnCategory(id: string, kind: Kind) {
+  await db.categories.update(id, { kind, parentId: null })
+  await db.categories.where('parentId').equals(id).modify({ parentId: null })
 }
 
 const CATEGORY_TABLES = [db.categories, db.movements, db.rules, db.goals, db.scenarios, db.classified]
@@ -321,8 +334,11 @@ async function moveReferences(gone: Set<string>, into: Category): Promise<Pick<C
   )
 
   const classified = (await db.classified.toArray()).filter((e) => gone.has(e.categoryId) || e.items.some((x) => gone.has(x.categoryId)))
+  // Un cambio de tipo de una categoría que ya no está no se puede deshacer: no va con ninguna otra.
+  const [turned, moved] = [classified.filter((e) => e.turned), classified.filter((e) => !e.turned)]
+  await db.classified.bulkDelete(turned.map((e) => e.id))
   await db.classified.bulkPut(
-    classified.map((e) => ({
+    moved.map((e) => ({
       ...e,
       ...(gone.has(e.categoryId) ? { categoryId: into.id, categoryName: into.name } : {}),
       items: e.items.map((x) => (gone.has(x.categoryId) ? { ...x, categoryId: into.id, kind: into.kind } : x)),
@@ -407,9 +423,12 @@ export async function splitCategory(id: string, movementIds: string[], name: str
   })
 }
 
+/** Lo que sale no puede ser un ingreso; lo que entra sí puede ir a un gasto: es dinero devuelto, y resta. */
+export const canMoveTo = (kind: Kind, amount: number) => kind !== 'income' || amount >= 0
+
 /**
- * Pasa unos movimientos de una categoría a otra que ya existe, con las reglas que solo eran suyas. Vale del mismo tipo o
- * a traspasos; de traspasos, a gasto solo lo que sale y a ingreso solo lo que entra: ningún importe cambia de signo.
+ * Pasa unos movimientos de una categoría a otra que ya existe, con las reglas que solo eran suyas. Ningún importe cambia
+ * de signo: lo que entró, en una categoría de gasto, resta.
  */
 export async function moveToCategory(id: string, movementIds: string[], to: string): Promise<CategoryChange> {
   return db.transaction('rw', CATEGORY_TABLES, async () => {
@@ -419,7 +438,7 @@ export async function moveToCategory(id: string, movementIds: string[], to: stri
     const own = await db.movements.where('categoryId').equals(id).toArray()
     const moved = own.filter((m) => wanted.has(m.id))
     if (!moved.length) throw new Error('Elige qué movimientos pasan')
-    if (moved.some((m) => !ruleAppliesTo(target.kind, m.kind, m.amount))) throw new Error('Esos movimientos no encajan con el tipo de esa categoría')
+    if (moved.some((m) => !canMoveTo(target.kind, m.amount))) throw new Error('Esos movimientos no encajan con el tipo de esa categoría')
     await db.movements.bulkPut(moved.map((m) => ({ ...m, categoryId: to, kind: target.kind })))
     const rules = rulesAfterSplit(
       await db.rules.toArray(),
@@ -462,7 +481,7 @@ export async function deleteCategory(id: string, reassignTo: string | null): Pro
         .equals(id)
         .modify((m) => {
           m.categoryId = target.id
-          if (m.kind !== target.kind) m.amount = signFor(target.kind, m.amount)
+          m.amount = amountAs(target.kind, m)
           m.kind = target.kind
         })
       await moveReferences(new Set([id]), target)
@@ -571,13 +590,15 @@ export async function removeSample(): Promise<void> {
   })
 }
 
-export function toCSV(movements: Movement[], categories: Category[]): string {
+export function toCSV(movements: Movement[], categories: Category[], accounts: Account[] = []): string {
   const name = new Map(categories.map((c) => [c.id, c.name]))
+  const account = new Map(accounts.map((a) => [a.id, a.name]))
   const kind: Record<Kind, string> = { expense: 'gasto', income: 'ingreso', transfer: 'transferencia' }
   const esc = (s: string) => (/[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s)
-  const lines = ['Fecha;Concepto;Categoría;Importe;Tipo;Notas']
+  const lines = ['Fecha;Concepto;Categoría;Importe;Tipo;Cuenta;Notas']
   for (const m of [...movements].sort((a, b) => a.date.localeCompare(b.date))) {
-    lines.push([m.date, esc(m.concept), esc(name.get(m.categoryId) ?? ''), m.amount.toFixed(2).replace('.', ','), kind[m.kind], esc(m.notes ?? '')].join(';'))
+    const cells = [m.date, m.concept, name.get(m.categoryId) ?? '', m.amount.toFixed(2).replace('.', ','), kind[m.kind]]
+    lines.push([...cells, (m.accountId && account.get(m.accountId)) || '', m.notes ?? ''].map(esc).join(';'))
   }
   return '﻿' + lines.join('\n')
 }
@@ -635,7 +656,7 @@ export async function applyRulesToExisting(onlyRuleId?: string): Promise<number>
     await db.movements.bulkPut(
       changes.map(({ movement: m, toCategoryId }) => {
         const kind = kindOf.get(toCategoryId)!
-        return { ...m, categoryId: toCategoryId, kind, amount: m.kind === kind ? m.amount : signFor(kind, m.amount) }
+        return { ...m, categoryId: toCategoryId, kind, amount: amountAs(kind, m) }
       }),
     )
     return changes.length
@@ -855,7 +876,7 @@ export async function classifyMany(items: ClassifyItem[]): Promise<string[]> {
       const cat = categoryId && (await db.categories.get(categoryId))
       if (!cat) throw new Error('Falta la categoría')
       const before = wasIn(await db.movements.bulkGet(it.ids))
-      await recategorize(it.ids, cat.id)
+      await recategorize(it.ids, cat.id, { keepSign: true })
       const isNew = !!it.rule && !known.has(same(it.rule))
       if (isNew) known.add(same(it.rule!))
       const ruleId = isNew ? await createRule({ ...it.rule!, categoryId: cat.id }) : undefined
@@ -879,39 +900,160 @@ async function untouched(e: ClassifiedEntry): Promise<Movement[]> {
 export async function undoClassified(ids: string[]): Promise<number> {
   return db.transaction('rw', db.movements, db.categories, db.rules, db.classified, async () => {
     let n = 0
+    const kinds = async () => new Map((await db.categories.toArray()).map((c) => [c.id, c.kind]))
+    let kindOf = await kinds()
     for (const e of (await db.classified.bulkGet(ids)).filter((x): x is ClassifiedEntry => !!x)) {
-      const was = new Map(e.items.map((x) => [x.id, x]))
-      const live = new Set((await db.categories.toArray()).map((c) => c.id))
+      if (e.turned) {
+        n += await turnBack(e)
+        await db.classified.delete(e.id)
+        kindOf = await kinds()
+        continue
+      }
+      const was = new Map(e.items.map((x) => [x.id, x.categoryId]))
       const back: Movement[] = []
       for (const m of await untouched(e)) {
-        const { categoryId, kind } = was.get(m.id)!
-        // Si la categoría de antes ya no existe, a «Sin clasificar».
-        const id = live.has(categoryId)
-          ? categoryId
-          : await (m.amount < 0 ? ensureCategory(...BANK_CATEGORIES.expense) : ensureCategory(...BANK_CATEGORIES.income))
-        const k = live.has(categoryId) ? kind : m.amount < 0 ? 'expense' : 'income'
-        back.push({ ...m, categoryId: id, kind: k, amount: m.kind === k ? m.amount : signFor(k, m.amount) })
+        const before = was.get(m.id)!
+        const kind = kindOf.get(before)
+        // El tipo, el que tenga ahora esa categoría. Si ya no existe, a «Sin clasificar».
+        if (kind) back.push({ ...m, categoryId: before, kind })
+        else if (m.amount < 0) back.push({ ...m, categoryId: await ensureCategory(...BANK_CATEGORIES.expense), kind: 'expense' })
+        else back.push({ ...m, categoryId: await ensureCategory(...BANK_CATEGORIES.income), kind: 'income' })
       }
       await db.movements.bulkPut(back)
       n += back.length
       const rule = e.ruleId && (await db.rules.get(e.ruleId))
       if (rule && rule.set.categoryId === e.categoryId) await db.rules.delete(rule.id)
+      // Las reglas que se fueron con ellos vuelven a donde estaban todos.
+      const from = e.items[0]?.categoryId
+      if (e.movedRules && from && kindOf.has(from))
+        for (const r of (await db.rules.bulkGet(e.movedRules)).filter((x): x is Rule => x?.set.categoryId === e.categoryId))
+          await db.rules.update(r.id, { set: { ...r.set, categoryId: from } })
       await db.classified.delete(e.id)
     }
     return n
   })
 }
 
+/** Una categoría que dejó de ser de ingreso vuelve a serlo, con las que colgaban de ella. Si ya la has cambiado tú, nada. */
+async function turnBack(e: ClassifiedEntry): Promise<number> {
+  const [self, ...children] = e.turned!
+  const cat = await db.categories.get(self.id)
+  if (!cat || cat.kind !== 'expense') return 0
+  await setCategoryKind(self.id, self.kind, { keepSign: true })
+  const kindOf = new Map((await db.categories.toArray()).map((c) => [c.id, c.kind]))
+  if (self.parentId && kindOf.get(self.parentId) === self.kind) await db.categories.update(self.id, { parentId: self.parentId })
+  for (const c of children) if (kindOf.get(c.id) === self.kind) await db.categories.update(c.id, { parentId: self.id })
+  return db.movements.where('categoryId').equals(self.id).count()
+}
+
 /** Cambia de categoría una decisión del historial, con su regla. */
 export async function changeClassified(id: string, categoryId: string): Promise<void> {
   await db.transaction('rw', db.movements, db.categories, db.rules, db.classified, async () => {
     const [e, cat] = await Promise.all([db.classified.get(id), db.categories.get(categoryId)])
-    if (!e || !cat) throw new Error('Ya no existe')
+    if (!e || !cat || e.turned) throw new Error('Ya no se puede cambiar')
     const ids = (await untouched(e)).map((m) => m.id)
-    await recategorize(ids, cat.id)
+    await recategorize(ids, cat.id, { keepSign: true })
     const rule = e.ruleId && (await db.rules.get(e.ruleId))
     if (rule && rule.set.categoryId === e.categoryId) await db.rules.update(rule.id, { set: { ...rule.set, categoryId: cat.id } })
     await db.classified.update(id, { categoryId: cat.id, categoryName: cat.name })
+  })
+}
+
+/** Lo hecho al aceptar una revisión, para deshacerlo. */
+export interface ReviewReceipt {
+  entries: string[]
+  /** Reglas a las que se les cambió el texto: el que tienen y el que tenían. */
+  rules: { id: string; pattern: string; was: string }[]
+}
+
+/**
+ * Pone en su sitio lo que propone la revisión, todo o nada: primero las categorías que dejan de ser de ingreso, luego los
+ * movimientos y al final las reglas que se llevaban más de la cuenta. Ningún importe cambia. Cada cambio se apunta en el
+ * historial; también lo que se deja como está, para no volver a preguntar.
+ */
+export async function applyReview(plan: ReviewPlan): Promise<ReviewReceipt> {
+  return db.transaction('rw', db.movements, db.categories, db.rules, db.classified, async () => {
+    // Se lee todo una vez y se escribe una vez: con cientos de cambios, ir de uno en uno se nota.
+    const [all, rules] = await Promise.all([db.movements.toArray(), db.rules.toArray()])
+    const ms = new Map(all.map((m) => [m.id, m]))
+    const pick = (ids: string[], from: string) => ids.flatMap((id) => ms.get(id) ?? []).filter((m) => m.categoryId === from)
+    const changed = new Map<string, Movement>()
+    const set = (m: Movement, to: Category) => {
+      const next = { ...m, categoryId: to.id, kind: to.kind }
+      ms.set(m.id, next)
+      changed.set(m.id, next)
+    }
+    const entries: ClassifiedEntry[] = []
+    const now = Date.now()
+    // Un instante distinto para cada una: el historial respeta el orden en que estaban.
+    const log = (e: Omit<ClassifiedEntry, 'id' | 'at'>) => entries.push({ id: newId(), at: now - entries.length / 1000, ...e })
+
+    for (const t of plan.turns) {
+      const cat = await db.categories.get(t.id)
+      if (cat?.kind !== 'income') continue
+      const family = [cat, ...(await db.categories.where('parentId').equals(t.id).toArray())]
+      const items = wasIn(pick(t.ids, t.id))
+      await turnCategory(t.id, 'expense')
+      for (const m of ms.values()) if (m.categoryId === t.id) set(m, { ...cat, kind: 'expense' })
+      log({
+        name: `Lo que hay en «${cat.name}» resta`,
+        categoryId: cat.id,
+        categoryName: cat.name,
+        items,
+        turned: family.map(({ id, kind, parentId }) => ({ id, kind, parentId })),
+      })
+    }
+
+    for (const move of plan.moves) {
+      const to = await db.categories.get(move.categoryId ?? (await ensureAutoCategory(move.auto!)))
+      if (!to) throw new Error('Falta la categoría')
+      // Lo que se haya movido entretanto se queda donde lo hayas puesto.
+      const moved = pick(move.ids, move.from)
+      if (!moved.length) continue
+      const items = wasIn(moved)
+      let movedRules: string[] | undefined
+      if (to.id !== move.from) {
+        for (const m of moved) set(m, to)
+        const gone = rulesAfterSplit(
+          rules,
+          move.from,
+          moved,
+          [...ms.values()].filter((m) => m.categoryId === move.from),
+        )
+        for (const r of gone) r.set = { ...r.set, categoryId: to.id }
+        if (gone.length) movedRules = gone.map((r) => r.id)
+      }
+      const one = new Set(moved.map((m) => m.conceptKey)).size === 1
+      const from = (await db.categories.get(move.from))?.name ?? 'otra categoría'
+      log({
+        name: one ? displayName(moved[0].concept) : to.id === move.from ? 'Se quedan como estaban' : `Estaban en «${from}»`,
+        categoryId: to.id,
+        categoryName: to.name,
+        items,
+        movedRules,
+      })
+    }
+
+    const narrowed: ReviewReceipt['rules'] = []
+    for (const { id, pattern } of plan.rules) {
+      const r = rules.find((x) => x.id === id)
+      if (!r) continue
+      narrowed.push({ id, pattern, was: r.pattern })
+      Object.assign(r, { pattern, name: pattern })
+    }
+    await db.movements.bulkPut([...changed.values()])
+    await db.rules.bulkPut(rules)
+    await logClassified(entries)
+    return { entries: entries.map((e) => e.id), rules: narrowed }
+  })
+}
+
+/** Deshace una revisión entera: los movimientos, las categorías que cambiaron de tipo y el texto de las reglas. */
+export async function undoReview({ entries, rules }: ReviewReceipt): Promise<number> {
+  return db.transaction('rw', db.movements, db.categories, db.rules, db.classified, async () => {
+    for (const { id, pattern, was } of rules) if ((await db.rules.get(id))?.pattern === pattern) await updateRule(id, { pattern: was })
+    // Al revés de como se hizo: primero vuelven los movimientos y luego las categorías a su tipo.
+    return undoClassified([...entries].reverse())
   })
 }
 
@@ -993,7 +1135,8 @@ export async function applyBankSync(
     for (const l of plan.linked) await db.movements.update(l.id, { accountId, externalId: l.externalId })
     const ids = transfers.pairs.flat()
     if (ids.length) {
-      const ms = (await db.movements.bulkGet(ids)).filter((m): m is Movement => !!m)
+      // El lado que ya era una transferencia se queda donde estaba («Ahorro», por ejemplo).
+      const ms = (await db.movements.bulkGet(ids)).filter((m): m is Movement => !!m && m.kind !== 'transfer')
       // Traspaso: conserva el signo de cada lado (sale de una, entra en otra).
       await db.movements.bulkPut(ms.map((m) => ({ ...m, categoryId: transfers.categoryId, kind: 'transfer' as const })))
     }

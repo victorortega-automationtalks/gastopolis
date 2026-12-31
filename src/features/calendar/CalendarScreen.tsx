@@ -27,6 +27,8 @@ export function CalendarScreen() {
   const compact = (v: number) => fmtMoney(v, { currency: settings.currency, locale: settings.locale, compact: true })
 
   const cal = useMemo(() => calendarMonth(movements, month, now, (m) => shownDate(m as Movement)), [movements, month, now])
+  // Aquí manda el día; en el resto de la app, el mes al que se imputa: si no, las dos cifras de ingresos no se entienden.
+  const payday = useMemo(() => movements.some((m) => m.realDate && [m.date, m.realDate].some((d) => monthOf(d) === month)), [movements, month])
   const max = cal.maxDay?.expense ?? 0
   const isCurrent = month === monthOf(now)
   const daysInMonth = cal.weeks.flat().filter((d) => d.inMonth).length
@@ -125,6 +127,7 @@ export function CalendarScreen() {
       </Card>
       <p className="text-center text-xs text-ink-faint">
         Cuanto más rojo, más se gastó ese día · <Leaf size={11} className="inline text-income" /> día sin gastar · pulsa un día para entrar · ← → cambia de mes
+        {payday && ' · la nómina sale el día que llega, aunque cuente para el mes siguiente'}
       </p>
 
       {day && <DayView iso={day} movements={movements} onClose={() => setDay(null)} onMove={(n) => setDay(shiftDay(day, n))} />}
@@ -160,7 +163,7 @@ function WeekRow({
     <>
       {week.map((d, i) => {
         const h = d.inMonth ? heat(d.expense, max) : 0
-        const calm = d.inMonth && !d.isFuture && d.expense === 0
+        const calm = d.inMonth && !d.isFuture && !d.bought && d.expense >= 0
         return (
           <button
             key={d.iso}
@@ -201,6 +204,12 @@ function WeekRow({
                   <span className="sm:hidden">{tiny(d.expense)}</span>
                   <span className="hidden sm:inline">−{compact(d.expense)}</span>
                 </span>
+              ) : d.expense < 0 ? (
+                // Ese día volvió más de lo que salió.
+                <span className="num truncate text-[11px] font-semibold text-income sm:text-sm">
+                  <span className="sm:hidden">+{tiny(-d.expense)}</span>
+                  <span className="hidden sm:inline">+{compact(-d.expense)}</span>
+                </span>
               ) : calm ? (
                 <Leaf size={14} className="text-income" />
               ) : (
@@ -219,6 +228,7 @@ function WeekRow({
       })}
       <div className="hidden flex-col items-end justify-center gap-0.5 rounded-xl border border-dashed border-line px-2 text-right lg:flex">
         {total.expense > 0 && <span className="num text-sm font-semibold text-expense">−{compact(total.expense)}</span>}
+        {total.expense < 0 && <span className="num text-sm font-semibold text-income">+{compact(-total.expense)}</span>}
         {total.income > 0 && <span className="num text-xs font-semibold text-income">+{compact(total.income)}</span>}
         {!total.expense && !total.income && <span className="text-xs text-ink-faint">—</span>}
       </div>

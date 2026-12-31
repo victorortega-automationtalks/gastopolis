@@ -180,6 +180,31 @@ describe('plan de importación', () => {
     expect(plan.categories.find((c) => c.name === 'Electrónica')?.existingId).toBe('c1')
   })
 
+  it('lo que la hoja llama ingreso y aquí resta del gasto va a esa categoría, no a otra con su nombre', () => {
+    const sheet: SheetGrid = {
+      name: 'banco',
+      rowOffset: 0,
+      colOffset: 0,
+      date1904: false,
+      rows: [
+        ['Fecha', 'Concepto', 'Categoría', 'Importe', 'Tipo'],
+        ['01/01/2025', 'Cena', 'Bizum recibidos', '20', 'Ingreso'],
+        ['02/01/2025', 'Nómina', 'Nómina', '1500', 'Ingreso'],
+        ['03/01/2025', 'Entrada revendida', 'Ocio', '30', 'Gasto devuelto'],
+      ],
+    }
+    const src = { fileName: 'b.csv', sheets: [sheet] }
+    const plan = (kind: 'expense' | 'income') =>
+      buildPlan(src, detectTables(sheet).map(defaultTableConfig), { ...empty, categories: [{ id: 'biz', name: 'Bizum recibidos', kind }] })
+    const of = (p: ReturnType<typeof plan>, name: string) => p.categories.find((c) => c.name === name)!
+    expect(of(plan('expense'), 'Bizum recibidos')).toMatchObject({ kind: 'expense', existingId: 'biz', total: 20 })
+    // Mientras siga siendo de ingresos, lo que diga la hoja.
+    expect(of(plan('income'), 'Bizum recibidos')).toMatchObject({ kind: 'income', existingId: 'biz' })
+    expect(of(plan('expense'), 'Nómina').kind).toBe('income')
+    // Lo exportado como devuelto vuelve a entrar igual.
+    expect(of(plan('expense'), 'Ocio')).toMatchObject({ kind: 'expense', total: 30 })
+  })
+
   it('invierte el signo de tablas de gastos apuntadas en positivo', () => {
     const sheet: SheetGrid = {
       name: 'banco',

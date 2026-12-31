@@ -2,7 +2,7 @@ import clsx from 'clsx'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { useCategories, useMovements, useSettings } from '../../data/hooks'
 import { withAlpha } from '../../lib/color'
-import { applyFilters } from '../../model/aggregate'
+import { applyFilters, weigh } from '../../model/aggregate'
 import { balanceBetween, type BalanceSeg } from '../../model/balance'
 import { fmtDate, fmtMoney, savingsPhrase } from '../../model/format'
 import { today } from '../../model/period'
@@ -152,6 +152,7 @@ export function BalanceScreen() {
               onHover={setHovered}
               onPick={pick}
               money={money}
+              returned={snapshot.returned}
             />
           </div>
         </aside>
@@ -178,6 +179,7 @@ function SegList({
   onHover,
   onPick,
   money,
+  returned = 0,
 }: {
   title: string
   segs: BalanceSeg[]
@@ -187,6 +189,8 @@ function SegList({
   onHover: (k: string | null) => void
   onPick: (p: BalancePick) => void
   money: (v: number) => string
+  /** Lo devuelto que no es de ninguna de estas categorías. */
+  returned?: number
 }) {
   if (!segs.length) return null
   return (
@@ -208,7 +212,7 @@ function SegList({
               >
                 <span
                   className="absolute inset-y-0 left-0 rounded-md"
-                  style={{ width: `${(s.value / Math.max(total, 1e-9)) * 100}%`, background: withAlpha(s.color, 0.14) }}
+                  style={{ width: `${(s.weight / Math.max(total, 1e-9)) * 100}%`, background: withAlpha(s.color, 0.14) }}
                 />
                 <CategoryIcon name={s.icon} size={14} className="relative shrink-0 text-ink-muted" />
                 <span className="relative min-w-0 flex-1 truncate">{s.name}</span>
@@ -217,6 +221,13 @@ function SegList({
             </li>
           )
         })}
+        {returned > 0 && (
+          <li className="flex items-center gap-2 px-2 py-1.5 text-sm text-ink-muted">
+            <CategoryIcon name="Undo2" size={14} className="shrink-0" />
+            <span className="min-w-0 flex-1">Te han devuelto, aparte</span>
+            <span className="num text-xs text-income">{money(-returned)}</span>
+          </li>
+        )}
       </ul>
     </section>
   )
@@ -230,7 +241,7 @@ function periodMax(movements: Movement[], frames: Frame[], mode: TimeMode): numb
   for (const m of movements) {
     if (m.kind === 'transfer') continue
     const i = frameIndexOf(frames, m.date)
-    ;(m.kind === 'income' ? income : expense)[i] += Math.abs(m.amount)
+    ;(m.kind === 'income' ? income : expense)[i] += weigh(m)
   }
   let max = 1
   let accI = 0

@@ -12,10 +12,12 @@ export interface DayCell {
   isToday: boolean
   isFuture: boolean
   weekend: boolean
-  /** En positivo. */
+  /** En positivo, con lo devuelto ese día ya restado: si ha vuelto más de lo que salió, negativo. */
   expense: number
   income: number
   count: number
+  /** Ese día se pagó algo (aunque también te devolvieran dinero). */
+  bought: boolean
 }
 
 export interface CalendarMonth {
@@ -65,14 +67,16 @@ export function calendarMonth(
   const start = new Date(Date.UTC(y, mo - 1, 1 - ((first.getUTCDay() + 6) % 7)))
   const daysInMonth = new Date(Date.UTC(y, mo, 0)).getUTCDate()
 
-  const byDay = new Map<ISODate, { expense: number; income: number; count: number }>()
+  const byDay = new Map<ISODate, { expense: number; income: number; count: number; bought: boolean }>()
   for (const m of movements) {
     const d = dateOf(m)
     if (d.slice(0, 7) !== month && !(d >= isoUTC(start))) continue
-    const e = byDay.get(d) ?? { expense: 0, income: 0, count: 0 }
+    const e = byDay.get(d) ?? { expense: 0, income: 0, count: 0, bought: false }
     e.count++
-    if (m.kind === 'expense') e.expense += -m.amount
-    else if (m.kind === 'income') e.income += m.amount
+    if (m.kind === 'expense') {
+      e.expense -= m.amount
+      if (m.amount < 0) e.bought = true
+    } else if (m.kind === 'income') e.income += m.amount
     byDay.set(d, e)
   }
 
@@ -95,6 +99,7 @@ export function calendarMonth(
         expense: round(e?.expense ?? 0),
         income: round(e?.income ?? 0),
         count: e?.count ?? 0,
+        bought: e?.bought ?? false,
       })
       cursor.setUTCDate(cursor.getUTCDate() + 1)
     }
@@ -109,7 +114,7 @@ export function calendarMonth(
   let streak = 0
   let bestStreak = 0
   for (const d of past) {
-    streak = d.expense > 0 ? 0 : streak + 1
+    streak = d.bought ? 0 : streak + 1
     bestStreak = Math.max(bestStreak, streak)
   }
   const expense = round(sum(days.map((d) => d.expense)))
@@ -121,7 +126,7 @@ export function calendarMonth(
     expense,
     income: round(sum(days.map((d) => d.income))),
     maxDay,
-    noSpendDays: past.filter((d) => d.expense === 0).length,
+    noSpendDays: past.filter((d) => !d.bought).length,
     bestStreak,
     elapsed,
     perDay: elapsed ? round(expense / elapsed) : 0,

@@ -5,7 +5,7 @@ import { useClassified, useCategoryMap } from '../../data/hooks'
 import { changeClassified } from '../../data/repo'
 import { dayLabel } from '../../model/movementList'
 import { isoOf, today } from '../../model/period'
-import type { ClassifiedEntry } from '../../model/types'
+import type { ClassifiedEntry, Kind } from '../../model/types'
 import { useUI } from '../../store/ui'
 import { Button, Card } from '../../ui/components/primitives'
 import { CategorySelect } from '../categories/CategorySelect'
@@ -57,7 +57,7 @@ function Entry({ entry: e, onUndo }: { entry: ClassifiedEntry; onUndo: () => voi
   const cat = catMap.get(e.categoryId)
   const name = cat?.name ?? e.categoryName
   const n = e.items.length
-  const kinds = [...new Set(e.items.map((x) => x.kind))]
+  const kinds = [...new Set<Kind>([...e.items.map((x) => x.kind), 'expense', 'transfer', ...(cat ? [cat.kind] : [])])]
   const change = async (id: string) => {
     if (!id || id === e.categoryId) return
     await changeClassified(e.id, id)
@@ -82,17 +82,19 @@ function Entry({ entry: e, onUndo }: { entry: ClassifiedEntry; onUndo: () => voi
       </div>
       {open && (
         <div className="fade-in grid gap-3 px-3 pb-3">
-          <div className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
-            Cambiar a
-            <CategorySelect
-              className="min-w-44 flex-1 sm:max-w-64"
-              value={cat ? e.categoryId : ''}
-              kinds={[...new Set([...kinds, 'transfer' as const])]}
-              aria-label={`Categoría de ${e.name}`}
-              onChange={(id) => void change(id)}
-            />
-            {e.ruleId && <span className="text-xs">Vale también para los que lleguen después.</span>}
-          </div>
+          {!e.turned && (
+            <div className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
+              Cambiar a
+              <CategorySelect
+                className="min-w-44 flex-1 sm:max-w-64"
+                value={cat ? e.categoryId : ''}
+                kinds={kinds}
+                aria-label={`Categoría de ${e.name}`}
+                onChange={(id) => void change(id)}
+              />
+              {e.ruleId && <span className="text-xs">Vale también para los que lleguen después.</span>}
+            </div>
+          )}
           <Breakdown ids={e.items.map((x) => x.id)} title={e.name} />
         </div>
       )}

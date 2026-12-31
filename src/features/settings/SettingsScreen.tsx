@@ -1,6 +1,6 @@
 import { Database, Download, Lock, RotateCcw, Trash2 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
-import { useBatches, useCategories, useCategoryMap, useRawMovements, useSettings } from '../../data/hooks'
+import { useAccounts, useBatches, useCategories, useCategoryMap, useRawMovements, useSettings } from '../../data/hooks'
 import { paydayShifts } from '../../model/payday'
 import { loadSample, removeSample, resetAll, saveSettings, toCSV, undoImport } from '../../data/repo'
 import { monthName } from '../../model/format'
@@ -26,6 +26,7 @@ export function SettingsScreen() {
   const settings = useSettings()
   const { movements } = useRawMovements()
   const categories = useCategories()
+  const accounts = useAccounts()
   const batches = useBatches()
   const toast = useUI((s) => s.toast)
   const [backingUp, setBackingUp] = useState(false)
@@ -35,7 +36,7 @@ export function SettingsScreen() {
   const hasSample = movements.some((m) => m.source === 'sample')
 
   const exportCsv = async () => {
-    const r = await saveFile(`gastopolis-movimientos-${stamp()}.csv`, toCSV(movements, categories), 'text/csv')
+    const r = await saveFile(`gastopolis-movimientos-${stamp()}.csv`, toCSV(movements, categories, accounts), 'text/csv')
     if (r !== 'cancelled') toast('CSV listo')
   }
 

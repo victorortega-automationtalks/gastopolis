@@ -86,6 +86,54 @@ export function signFor(kind: Kind, amount: number): number {
   return amount
 }
 
+/** Lo que suma un movimiento en lo suyo: lo gastado o lo ingresado, en positivo. Lo que te devuelven sale en negativo: resta. */
+export function weigh(m: Pick<Movement, 'kind' | 'amount'>): number {
+  return m.kind === 'expense' ? -m.amount : m.kind === 'income' ? m.amount : Math.abs(m.amount)
+}
+
+/** Lo que suman las cifras que suman, sin contar las que restan. */
+export const grossOf = (values: number[]) => values.reduce((a, v) => a + Math.max(0, v), 0)
+
+/**
+ * Qué parte es cada cifra (0…1). Se mide sobre lo que suma: sobre el neto, con dinero devuelto de por medio, las partes
+ * juntas pasarían del 100 %. Lo que resta no es parte de nada: null.
+ */
+export function shareOf(values: number[]): (v: number) => number | null {
+  const gross = grossOf(values)
+  return (v) => (gross > 0 && v >= 0 ? v / gross : null)
+}
+
+/** Dinero que vuelve de un gasto (un Bizum por tu parte de la cena, una entrada revendida): está en gastos y resta. */
+export const isReturned = (m: Pick<Movement, 'kind' | 'amount'>) => m.kind === 'expense' && m.amount > 0
+
+/**
+ * El importe de un movimiento al pasar a una categoría de tipo `kind`. Si lo dice el banco, no se toca: lo que entró, entró,
+ * y en una categoría de gasto resta. Lo apuntado a mano o importado cambia de signo entre gasto e ingreso: ahí lo que
+ * estaba mal era el tipo.
+ */
+export function amountAs(kind: Kind, m: Pick<Movement, 'amount' | 'kind' | 'source' | 'externalId'>): number {
+  return m.kind === kind || m.kind === 'transfer' || kind === 'transfer' || isFromBank(m) ? m.amount : signFor(kind, m.amount)
+}
+
+/** Lo ha traído el banco, o el banco ha confirmado que es suyo: su sentido (entra o sale) es un hecho. */
+export const isFromBank = (m: Pick<Movement, 'source' | 'externalId'>) => m.source === 'bank' || !!m.externalId
+
+/** Cómo cambian las cifras si estos movimientos pasan a una categoría de otro tipo, dicho con lo que de verdad entró y salió. */
+export function turnPhrase(
+  to: Kind,
+  movements: Pick<Movement, 'amount' | 'kind' | 'source' | 'externalId'>[],
+  money: (v: number) => string,
+): string | undefined {
+  const turned = movements.filter((m) => m.kind !== to)
+  if (!turned.length) return undefined
+  if (to === 'transfer') return 'Dejan de contar como gasto o ingreso.'
+  const values = turned.map((m) => weigh({ kind: to, amount: amountAs(to, m) }))
+  const [adds, subtracts] = [grossOf(values), grossOf(values.map((v) => -v))]
+  const where = to === 'expense' ? 'lo gastado' : 'lo ingresado'
+  if (!subtracts) return `Suman ${money(adds)} a ${where}.`
+  return adds ? `Suman ${money(adds)} a ${where} y restan ${money(subtracts)}.` : `Restan ${money(subtracts)} de ${where}.`
+}
+
 export function dataBounds(movements: Movement[]): { from: ISODate; to: ISODate } | null {
   if (!movements.length) return null
   let from = movements[0].date

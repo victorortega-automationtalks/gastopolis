@@ -8,12 +8,23 @@ interface ClassifyPrefs {
   /** Fila abierta: al volver de ver un movimiento se sigue por donde ibas. Sin decir nada, la primera. */
   open: string | null | undefined
   setOpen: (id: string | null | undefined) => void
+  /** Se llega desde el aviso de Inicio: la revisión sale ya abierta y a la vista. */
+  review: boolean
 }
 
 export const useClassify = create<ClassifyPrefs>()(
-  persist((set) => ({ wide: false, toggle: () => set((s) => ({ wide: !s.wide, open: undefined })), open: undefined, setOpen: (open) => set({ open }) }), {
-    name: 'gastopolis.classify',
-    storage: createJSONStorage(() => localStorage),
-    partialize: ({ wide }) => ({ wide }),
-  }),
+  persist(
+    (set) => ({
+      wide: false,
+      toggle: () => set((s) => ({ wide: !s.wide, open: undefined })),
+      open: undefined,
+      setOpen: (open) => set({ open }),
+      review: false,
+    }),
+    {
+      name: 'gastopolis.classify',
+      storage: createJSONStorage(() => localStorage),
+      partialize: ({ wide }) => ({ wide }),
+    },
+  ),
 )

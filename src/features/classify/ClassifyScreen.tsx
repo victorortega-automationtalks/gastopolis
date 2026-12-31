@@ -13,8 +13,8 @@ import type { Category, ClassifiedEntry, Movement } from '../../model/types'
 import { useUI } from '../../store/ui'
 import { Button, Card, Segmented } from '../../ui/components/primitives'
 import { useWidth } from '../../ui/useWidth'
-import { BizumCard } from './BizumCard'
 import { ClassifyHistory } from './History'
+import { ReviewCard } from './ReviewCard'
 import { Row } from './Row'
 import { useClassify } from './store'
 import { useChoices } from './useChoices'
@@ -145,19 +145,26 @@ function Classify({ movements, categories }: { movements: Movement[]; categories
     })
   }
 
-  /** Desde el historial puede volver algo de otro día: se hace la foto otra vez con lo que hay guardado. */
+  /** Hace la foto otra vez con lo que hay guardado: desde el historial o la revisión puede volver algo de otro día. */
+  const refresh = async () => {
+    const [ms, cats] = await Promise.all([queries.movementsByDateDesc(), queries.categoriesInOrder()])
+    setSnap(snapshot(ms, cats))
+    setDone({})
+    setLast(null)
+    saved.current.clear()
+  }
   const undoEntry = (e: ClassifiedEntry) =>
     enqueue(async () => {
       const n = await undoClassified([e.id])
-      const [ms, cats] = await Promise.all([queries.movementsByDateDesc(), queries.categoriesInOrder()])
-      setSnap(snapshot(ms, cats))
-      setDone({})
-      setLast(null)
-      saved.current.clear()
+      await refresh()
       const kept = e.items.length - n
+      const pendingAgain = e.items.some((x) => reserveCategoryIds(categories).includes(x.categoryId))
+      const back = pendingAgain
+        ? `${e.name} vuelve a estar pendiente`
+        : `Deshecho: ${count(n, 'movimiento', 'movimientos')} como ${n === 1 ? 'estaba' : 'estaban'}`
       toast(
         n
-          ? `${e.name} vuelve a estar pendiente${kept > 0 ? ` (${count(kept, 'ya lo habías cambiado', 'ya los habías cambiado')})` : ''}`
+          ? `${back}${kept > 0 ? ` (${count(kept, 'ya lo habías cambiado', 'ya los habías cambiado')})` : ''}`
           : `${e.name}: ya lo habías cambiado después, se queda como está`,
         'info',
       )
@@ -321,7 +328,7 @@ function Classify({ movements, categories }: { movements: Movement[]; categories
             </Card>
           )}
 
-          <BizumCard movements={movements} categories={categories} />
+          <ReviewCard categories={categories} onChange={() => enqueue(refresh)} />
 
           {left > 0 ? (
             <label className="flex cursor-pointer items-center gap-2 px-1 text-sm text-ink-muted">
@@ -363,7 +370,7 @@ function Progress({ history, left, catMap }: { history: ClassifiedEntry[]; left:
   const day = today()
   const by = new Map<string, number>()
   // En el orden en que se han ido usando: la barra crece sin que los colores cambien de sitio.
-  for (const e of history.filter((x) => isoOf(new Date(x.at)) === day).reverse()) {
+  for (const e of history.filter((x) => isoOf(new Date(x.at)) === day && !x.turned && x.items.some((it) => it.categoryId !== x.categoryId)).reverse()) {
     by.set(e.categoryId, (by.get(e.categoryId) ?? 0) + e.items.length)
   }
   const n = [...by.values()].reduce((a, b) => a + b, 0)

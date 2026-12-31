@@ -81,7 +81,7 @@ export function RulesPanel() {
             ? 'La expresión regular no es válida.'
             : pattern.trim()
               ? `Coincide con ${matches} movimientos que ya tienes.`
-              : 'Sin tildes ni mayúsculas: «nomina» encuentra «Nómina».'}
+              : 'Sin tildes ni mayúsculas, y por palabras: «nomina» encuentra «Nómina», y «uber» no encuentra «Tuberías».'}
         </p>
       </Card>
 

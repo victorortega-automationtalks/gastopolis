@@ -23,7 +23,9 @@ import { REPORTS } from './reports/catalog'
 import { reportsToPdf } from './reports/pdf'
 import { reportsToXlsx } from './reports/sheet'
 import { DEFAULT_SETTINGS } from './defaults'
+import { autoContext } from './autocat'
 import { classifyRows } from './classify'
+import { reviewPlan, reviewStored } from './review'
 import { suggestRules } from './ruleSuggest'
 
 /**
@@ -87,6 +89,11 @@ describe('rendimiento con 12.000 movimientos', () => {
         [...new Set(movements.map((m) => m.categoryId))].slice(0, 6),
       ),
     )
+    // Conceptos todos distintos y con su nombre: el peor caso, porque no se repite ninguna lectura.
+    const messy = movements.map((m, i) => ({ ...m, concept: `${m.concept} Luis Gil ${i}`, source: 'bank' as const }))
+    const ctx = time('revisión: lo que se sabe de ti', () => autoContext(messy))
+    const review = time('revisión de lo guardado', () => reviewStored(messy, categories, [], ctx, []))
+    time('revisión: qué cambia', () => reviewPlan(review, {}))
     time('Laboratorio (10 años)', () => project(baselineFrom(movements, categories, asOf), [], { ...DEFAULT_ASSUMPTIONS, years: 10 }))
     if (import.meta.env.PERF) console.table(timings.map(([n, ms]) => ({ cálculo: n, ms: Math.round(ms * 10) / 10 })))
     for (const [name, ms] of timings) expect(ms, name).toBeLessThan(1500)
@@ -100,6 +107,7 @@ describe('rendimiento con 12.000 movimientos', () => {
       {
         movements,
         categories,
+        accounts: [],
         goals: [],
         decisions: [],
         scenarios: [],

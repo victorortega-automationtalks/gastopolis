@@ -1,6 +1,7 @@
-import { autoContext, classify, findCategory, words, type AutoCategory, type AutoContext } from './autocat'
-import { rulePattern } from './ruleSuggest'
-import type { Category, Movement, Rule } from './types'
+import { AUTO_CATEGORIES, autoContext, canBeRefund, classify, findCategory, isPersonal, words, type AutoCategory, type AutoContext } from './autocat'
+import { isCardPurchase } from './concept'
+import { rulePattern, sharedWords } from './ruleSuggest'
+import type { Category, Kind, Movement, Rule } from './types'
 
 /**
  * Clasificar: lo que sigue en «Sin clasificar» agrupado por comercio, con su categoría ya propuesta cuando se sabe. Lo
@@ -10,15 +11,14 @@ import type { Category, Movement, Rule } from './types'
 
 type Mv = Pick<Movement, 'id' | 'concept' | 'amount' | 'date' | 'categoryId'>
 
-/** Clave que agrupa conceptos parecidos: el texto de la regla si lo hay; si no, el concepto sin números ni símbolos. */
+/** Clave que agrupa conceptos parecidos: el texto de la regla si lo hay; si no, el concepto entero. Sin símbolos. */
 export function groupKey(concept: string): string {
-  return (
-    rulePattern(concept) ??
-    words(concept)
-      .replace(/\b\w*\d\w*\b/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-  )
+  const pattern = rulePattern(concept)
+  if (pattern) return words(pattern).trim()
+  return words(concept)
+    .replace(/\b\w*\d\w*\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 export interface ConceptGroup {
@@ -40,6 +40,7 @@ export const isPending = (m: Pick<Movement, 'categoryId' | 'amount'>, reserve: S
 /** Lo que sigue en las categorías de reserva, agrupado y ordenado por cuántos movimientos arregla cada grupo. */
 export function pendingGroups(movements: Mv[], reserveIds: string[]): ConceptGroup[] {
   const reserve = new Set(reserveIds)
+  const shared = sharedWords(movements.map((m) => m.concept))
   const groups = new Map<string, ConceptGroup & { counts: Map<string, number> }>()
   for (const m of movements) {
     if (!isPending(m, reserve)) continue
@@ -67,7 +68,7 @@ export function pendingGroups(movements: Mv[], reserveIds: string[]): ConceptGro
   return [...groups.values()]
     .map(({ counts, ...g }) => {
       const samples = [...counts].sort((a, b) => b[1] - a[1]).map(([c]) => c)
-      const pattern = rulePattern(samples[0])
+      const pattern = rulePattern(samples[0], shared)
       const rule: ConceptGroup['rule'] = pattern
         ? { matchType: 'contains', pattern }
         : samples.length === 1
@@ -95,6 +96,12 @@ export interface ClassifyRow extends ConceptGroup {
   sure: boolean
 }
 
+/**
+ * A qué puede ir una fila. Lo que sale, a un gasto o a un traspaso; lo que entra, a cualquiera: si te lo devuelven, resta
+ * del gasto que fue.
+ */
+export const kindsFor = (kind: ConceptGroup['kind']): Kind[] => (kind === 'income' ? ['income', 'expense', 'transfer'] : ['expense', 'transfer'])
+
 /** Parte de los movimientos ya clasificados del mismo comercio que deben coincidir para darlo por seguro. */
 const AGREE = 0.6
 const OPTIONS = 3
@@ -106,7 +113,8 @@ export type Popular = Record<ConceptGroup['kind'], string[]>
  * Tus categorías, de más a menos populares. Cuenta comercios distintos, no movimientos: cada fila de Clasificar es un
  * comercio nuevo, y así un traspaso que se repite cada semana no va por delante de los restaurantes. Bizum queda fuera:
  * lo que se paga a una persona no dice nada de una tienda. Los traspasos, detrás de todo lo que usas: cada persona a la
- * que mandas dinero parecería un comercio distinto y ganarían siempre.
+ * que mandas dinero parecería un comercio distinto y ganarían siempre. Para lo que entra van también las de gasto, detrás
+ * y por lo que gastas en ellas: es donde resta lo que te devuelven.
  */
 export function popularCategories(movements: Mv[], categories: Pick<Category, 'id' | 'kind'>[], reserveIds: string[]): Popular {
   const reserve = new Set(reserveIds)
@@ -123,11 +131,16 @@ export function popularCategories(movements: Mv[], categories: Pick<Category, 'i
   }
   const rank = (kind: ConceptGroup['kind']) =>
     categories
-      .filter((c) => !reserve.has(c.id) && (c.kind === kind || c.kind === 'transfer'))
-      .map((c) => ({ c, shops: score[kind].get(c.id)?.shops.size ?? 0, n: score[kind].get(c.id)?.n ?? 0 }))
-      // Primero las usadas; dentro de ellas, los traspasos al final.
-      .sort((a, b) => Number(!a.n) - Number(!b.n) || Number(a.c.kind === 'transfer') - Number(b.c.kind === 'transfer') || b.shops - a.shops || b.n - a.n)
-      .map(({ c }) => c.id)
+      .filter((c) => !reserve.has(c.id) && kindsFor(kind).includes(c.kind))
+      .map((c) => {
+        const used = score[kind].get(c.id)
+        const s = used ?? score.expense.get(c.id)
+        const move = c.kind === 'transfer'
+        // Primero las usadas y, dentro de ellas, los traspasos al final; luego las demás, con las de su tipo delante.
+        return { id: c.id, tier: used ? (move ? 1 : 0) : move ? 3 : c.kind === kind ? 2 : 4, shops: s?.shops.size ?? 0, n: s?.n ?? 0 }
+      })
+      .sort((a, b) => a.tier - b.tier || b.shops - a.shops || b.n - a.n)
+      .map((c) => c.id)
   return { expense: rank('expense'), income: rank('income') }
 }
 
@@ -155,9 +168,9 @@ const add = (index: Map<string, Counts>, key: string, categoryId: string) => {
 const ranked = (c?: Counts) => [...(c ?? [])].sort((a, b) => b[1] - a[1])
 
 /**
- * Las filas de Clasificar. Para cada grupo: lo que ya tiene ese comercio, lo que dice el catálogo, lo que tienen los que
- * empiezan igual y, para completar, tus categorías más usadas. Siempre del sentido del dinero (o traspasos), nunca las
- * de reserva.
+ * Las filas de Clasificar. Para cada grupo: lo que ya tiene ese comercio, lo que dice el catálogo, dónde van sus compras
+ * (si es dinero que entra), lo que tienen los que empiezan igual y, para completar, tus categorías más usadas. Nunca un
+ * ingreso para lo que sale, ni las de reserva.
  */
 export function classifyRows(
   movements: Mv[],
@@ -168,13 +181,14 @@ export function classifyRows(
 ): ClassifyRow[] {
   const groups = pendingGroups(movements, reserveIds)
   if (!groups.length) return []
+  const moves = findCategory(AUTO_CATEGORIES.ownTransfer, categories)
   // Un traspaso que solo se deduce de tu nombre se propone, pero no se da por seguro.
   const unnamed = { ...ctx, selfTokens: [] }
   const reserve = new Set(reserveIds)
   const byId = new Map(categories.map((c) => [c.id, c]))
   const fits = (id: string, kind: ConceptGroup['kind']) => {
     const c = byId.get(id)
-    return !!c && !reserve.has(id) && (c.kind === kind || c.kind === 'transfer')
+    return !!c && !reserve.has(id) && kindsFor(kind).includes(c.kind)
   }
 
   // Un solo recorrido del historial para todos los grupos.
@@ -198,14 +212,17 @@ export function classifyRows(
       seen.add(k)
       options.push(o)
     }
-    const known = ranked(same.get(`${g.kind}|${g.key}`))
+    // Una compra con tarjeta no es un traspaso, aunque antes acabara ahí.
+    const known = ranked(same.get(`${g.kind}|${g.key}`)).filter(([id]) => id !== moves || !isCardPurchase(g.samples[0]))
     const total = known.reduce((n, [, c]) => n + c, 0)
     for (const [id] of known) push({ categoryId: id, name: byId.get(id)!.name })
-    const sample = { concept: g.samples[0], amount: g.kind === 'expense' ? -1 : 1 }
+    const sample = { concept: g.samples[0], amount: g.total / g.ids.length }
     const auto = classify(sample, ctx)
     const autoId = auto && findCategory(auto, categories)
     const recognized = !!auto && (!autoId || fits(autoId, g.kind))
     if (recognized) push(autoId ? { categoryId: autoId, name: byId.get(autoId)!.name } : { auto, name: auto.name })
+    if (g.kind === 'income' && canBeRefund(sample) && !isPersonal(sample.concept))
+      for (const [id] of ranked(same.get(`expense|${g.key}`))) if (byId.get(id)!.kind === 'expense') push({ categoryId: id, name: byId.get(id)!.name })
     for (const [id] of ranked(alike.get(`${g.kind}|${g.key.split(' ')[0]}`))) push({ categoryId: id, name: byId.get(id)!.name })
     const hints = options.length
     for (const id of popular[g.kind]) push({ categoryId: id, name: byId.get(id)!.name })

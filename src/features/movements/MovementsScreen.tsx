@@ -6,11 +6,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { useAccounts, useCategoryMap, useCategories, useFilteredMovements, useSettings, useUnclassifiedCount } from '../../data/hooks'
 import { deleteMovements, recategorize, restoreMovements } from '../../data/repo'
 import { withAlpha } from '../../lib/color'
-import { totals } from '../../model/aggregate'
-import { fmtDate, fmtMonth, savingsPhrase } from '../../model/format'
+import { amountAs, totals } from '../../model/aggregate'
+import { fmtDate, fmtMoney, fmtMonth, savingsPhrase } from '../../model/format'
 import { fineCount } from '../../model/fineFilter'
 import { dayLabel, foundElsewhere, freshIds, groupByDay, searchEverywhere, type ListItem } from '../../model/movementList'
 import { today } from '../../model/period'
+import { asideOf, asidePhrase } from '../../model/transfers'
 import type { Account, Movement } from '../../model/types'
 import { useUI } from '../../store/ui'
 import { Button, Card, CategoryChip, Money, Stat } from '../../ui/components/primitives'
@@ -62,6 +63,7 @@ export function MovementsScreen() {
   }, [filtered, sort, catMap])
 
   const t = useMemo(() => totals(filtered), [filtered])
+  const aside = useMemo(() => asideOf(filtered, categories), [filtered, categories])
   const selectedRows = useMemo(() => filtered.filter((m) => selected.has(m.id)), [filtered, selected])
   const selTotal = selectedRows.reduce((a, m) => a + m.amount, 0)
 
@@ -78,10 +80,12 @@ export function MovementsScreen() {
   if (all.length === 0) return <Welcome />
 
   const bulkRecategorize = async (categoryId: string) => {
-    const kinds = new Set(selectedRows.map((m) => m.kind))
     const target = catMap.get(categoryId)
     await recategorize([...selected], categoryId)
-    const message = `${selected.size} movimientos → ${target?.name}${target && (kinds.size > 1 || !kinds.has(target.kind)) ? ' (signo ajustado)' : ''}`
+    const next = selectedRows.map((m) => ({ was: m, amount: target ? amountAs(target.kind, m) : m.amount }))
+    const back = target?.kind === 'expense' && next.some((n) => n.amount > 0 && n.was.kind !== 'expense')
+    const turned = next.some((n) => n.amount !== n.was.amount)
+    const message = `${selected.size} movimientos → ${target?.name}${back ? ' (lo que entró, resta)' : turned ? ' (signo ajustado)' : ''}`
     // Si todos son el mismo concepto, ofrecer una regla para que los próximos lleguen ya clasificados.
     const concepts = new Set(selectedRows.map((m) => m.conceptKey))
     if (target && concepts.size === 1) offerRule(toast, selectedRows[0].concept, target.id, target.name, message)
@@ -126,7 +130,7 @@ export function MovementsScreen() {
           <Stat label="Balance" sub={t.savingsRate != null ? savingsPhrase(t.savingsRate, settings.locale) : undefined}>
             <Money value={t.net} kind="auto" signed />
           </Stat>
-          <Stat label="Transferencias" sub={t.transfer < 0 ? 'Apartado a ahorro/inversión' : t.transfer > 0 ? 'Retirado de ahorro' : undefined}>
+          <Stat label="Transferencias" sub={asidePhrase(aside, (v) => fmtMoney(v, { currency: settings.currency, locale: settings.locale }))}>
             <Money value={t.transfer} kind="transfer" signed />
           </Stat>
         </Card>
@@ -362,7 +366,7 @@ function MovementCards({
             return (
               <div key={item.key} className="absolute inset-x-0 flex items-end justify-between px-1 pb-1.5 text-xs" style={style}>
                 <span className="font-semibold text-ink-muted">{dayLabel(it.date, now)}</span>
-                {it.spent > 0 && <Money value={-it.spent} className="text-ink-faint" />}
+                {Math.abs(it.spent) >= 0.005 && <Money value={-it.spent} signed={it.spent < 0} className="text-ink-faint" />}
               </div>
             )
           const m = it.movement

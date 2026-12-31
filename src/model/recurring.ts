@@ -70,7 +70,7 @@ export function nextOccurrence(date: ISODate, cadence: Cadence): ISODate {
 export function detectRecurring(movements: Movement[], today: ISODate): Recurring[] {
   const groups = new Map<string, Movement[]>()
   for (const m of movements) {
-    if (m.kind !== 'expense') continue
+    if (m.kind !== 'expense' || m.amount >= 0) continue
     const g = groups.get(m.conceptKey)
     if (g) g.push(m)
     else groups.set(m.conceptKey, [m])

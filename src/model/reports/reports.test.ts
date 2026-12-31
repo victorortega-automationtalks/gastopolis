@@ -5,12 +5,12 @@ import { encodeWinAnsi, fitText, textWidth, wrapText } from '../../lib/pdf/metri
 import { PdfWriter } from '../../lib/pdf/writer'
 import { totals } from '../aggregate'
 import { DEFAULT_SETTINGS } from '../defaults'
-import type { Goal } from '../types'
+import type { Category, Goal, Kind, Movement } from '../types'
 import { buildReports, type ReportInput } from './build'
 import { REPORTS } from './catalog'
 import { columnWidths, reportsToPdf } from './pdf'
 import { reportsToCsv, reportsToXlsx } from './sheet'
-import type { ReportBundle, ReportDoc, TableSection } from './types'
+import type { ReportBundle, ReportDoc, ReportId, TableSection } from './types'
 
 const NOW = new Date(2026, 9, 19)
 const sample = buildSample(NOW)
@@ -31,6 +31,7 @@ const goal: Goal = {
 
 const input = (patch: Partial<ReportInput> = {}): ReportInput => ({
   ...sample,
+  accounts: [],
   goals: [goal],
   decisions: [],
   scenarios: [],
@@ -136,6 +137,50 @@ describe('informes', () => {
     expect(rows.every((r) => hogarIds.has(r[2] as string))).toBe(true)
   })
 
+  it('lo devuelto resta en todos los informes, y donde sobra no se dibuja', () => {
+    const cat = (id: string, name: string, kind: Kind): Category => ({ id, name, kind, parentId: null, color: '#123456', icon: 'Tag', order: 0 })
+    const mv = (id: string, amount: number, categoryId: string, kind: Kind, accountId?: string): Movement => ({
+      ...{ id, amount, categoryId, kind, accountId, date: '2026-03-10', concept: `Zurbar ${id}`, conceptKey: `zurbar ${id}` },
+      ...{ tags: [], source: 'bank', createdAt: 0 },
+    })
+    const mine = input({
+      categories: [cat('ocio', 'Ocio', 'expense'), cat('biz', 'Bizum recibidos', 'expense'), cat('nom', 'Nómina', 'income')],
+      movements: [mv('a', -100, 'ocio', 'expense', 'c1'), mv('b', 30, 'ocio', 'expense'), mv('c', 25, 'biz', 'expense'), mv('d', 1000, 'nom', 'income')],
+      accounts: [{ id: 'c1', name: 'Cuenta de diario', kind: 'bank', color: '#123456', order: 0 }],
+      goals: [],
+    })
+    const doc = (id: ReportId) => buildReports([id], mine).docs[0]
+    const row = (d: ReportDoc, name: string) => tables(d)[0].rows.find((r) => r[0] === name)!
+    const kpis = doc('summary').sections.find((s) => s.kind === 'kpis')!
+    expect(kpis.kind === 'kpis' && kpis.items.find((k) => k.label === 'Gastos')).toMatchObject({ value: 45, sub: expect.stringContaining('55,00') })
+    const ranking = doc('summary').sections.find((s) => s.kind === 'ranking')!
+    expect(ranking.kind === 'ranking' && ranking.items.map((i) => [i.label, i.value])).toEqual([['Ocio', 70]])
+    // Es todo lo que se ha gastado, no un 155 % de lo que queda tras restar.
+    expect(row(doc('categories'), 'Ocio').slice(1, 3)).toEqual([70, 1])
+    expect(row(doc('categories'), 'Bizum recibidos')[1]).toBe(-25)
+    expect(row(doc('matrix'), 'Bizum recibidos').at(-1)).toBe(-25)
+    const list = tables(doc('movements'))[0]
+    expect(list.columns.map((c) => c.label)).toEqual(['Fecha', 'Concepto', 'Categoría', 'Tipo', 'Importe', 'Cuenta'])
+    expect(list.rows.map((r) => [r[3], r[4], r[5]])).toEqual([
+      ['Gasto', -100, 'Cuenta de diario'],
+      ['Gasto devuelto', 30, ''],
+      ['Gasto devuelto', 25, ''],
+      ['Ingreso', 1000, ''],
+    ])
+    expect(list.total).toHaveLength(list.columns.length)
+  })
+
+  it('en el listado, las notas son las tuyas: el texto del banco no se repite', () => {
+    const [a, b, c] = sample.movements.slice(0, 3).map((m) => ({ ...m, date: '2026-03-10', concept: 'Zurbar Orla' }))
+    const list = (movements: Movement[]) => tables(buildReports(['movements'], input({ movements })).docs[0])[0]
+    const bank = [{ ...a, notes: 'ZURBAR ORLA' }, b]
+    expect(list(bank).columns.map((x) => x.label)).not.toContain('Notas')
+    const mixed = list([...bank, { ...c, notes: 'Cumple de Eva', bankText: 'ZURBAR ORLA' }])
+    expect(mixed.columns.at(-1)!.label).toBe('Notas')
+    expect(mixed.rows.map((r) => r.at(-1)).sort()).toEqual(['', '', 'Cumple de Eva'])
+    for (const r of [...mixed.rows, mixed.total!]) expect(r).toHaveLength(mixed.columns.length)
+  })
+
   it('un periodo sin datos explica que no hay movimientos en vez de dar tablas vacías', () => {
     const { docs } = buildReports(['summary', 'matrix'], input({ period: { preset: 'year', year: 2010 } }))
     for (const d of docs) expect(d.sections).toEqual([{ kind: 'text', text: 'No hay movimientos en este periodo.' }])
@@ -182,7 +227,7 @@ describe('salidas', () => {
     expect(typeof amount.v).toBe('number')
     expect(amount.z).toContain('€')
     expect(Math.round(amount.v * 100)).toBe(amount.v * 100)
-    expect(ws['!autofilter']?.ref).toMatch(/^A5:F\d+$/)
+    expect(ws['!autofilter']?.ref).toMatch(/^A5:E\d+$/)
   })
 
   it('CSV: BOM, «;» y coma decimal, para abrirlo con Excel en español', () => {

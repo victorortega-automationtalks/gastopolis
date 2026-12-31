@@ -100,7 +100,8 @@ export function detectLeaks(movements: Movement[], categories: Category[], asOf:
   const yearAgo = fromMs(toMs(asOf) - 365 * DAY)
   const quarterAgo = fromMs(toMs(asOf) - 91 * DAY)
   const upTo = movements.filter((m) => m.date <= asOf)
-  const expenses = upTo.filter((m) => m.kind === 'expense')
+  // Lo que te devuelven está en gastos, pero no es un cargo.
+  const expenses = upTo.filter((m) => m.kind === 'expense' && m.amount < 0)
   const catName = new Map(categories.map((c) => [c.id, normalizeKey(c.name)]))
   const leaks: Leak[] = []
   const allRecurring = detectRecurring(upTo, asOf)

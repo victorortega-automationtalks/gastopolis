@@ -5,14 +5,14 @@ import { useCategories, useMovements, useRules, useSettings } from '../../data/h
 import { createCategory, deleteCategory, setCategoryKind, updateCategory } from '../../data/repo'
 import { parseAmount } from '../../import/values'
 import { SWATCHES } from '../../lib/color'
-import { descendantIds } from '../../model/aggregate'
+import { descendantIds, turnPhrase } from '../../model/aggregate'
 import { suggestBudgets } from '../../model/budgets'
 import { categoryStats, type CatStats } from '../../model/categoryStats'
 import { KIND_LABEL, KIND_LABEL_PLURAL } from '../../model/defaults'
 import { fmtMoney } from '../../model/format'
 import { dataAsOf } from '../../model/insights'
 import { today } from '../../model/period'
-import { KINDS, type Category, type Kind } from '../../model/types'
+import { KINDS, type Category, type Kind, type Movement } from '../../model/types'
 import { useUI } from '../../store/ui'
 import { Button, Card, Field, Modal, Money, Segmented } from '../../ui/components/primitives'
 import { CategoryIcon } from '../../ui/icons'
@@ -26,6 +26,8 @@ import { categoryLabel, flattenTree } from './tree'
 function CategoriesList() {
   const categories = useCategories()
   const { movements } = useMovements()
+  const settings = useSettings()
+  const money = (v: number) => fmtMoney(v, { currency: settings.currency, locale: settings.locale })
   const toast = useUI((s) => s.toast)
   const [kind, setKind] = useState<Kind>('expense')
   const [newName, setNewName] = useState('')
@@ -47,6 +49,16 @@ function CategoriesList() {
     if (!newName.trim()) return
     await createCategory({ name: newName, kind })
     setNewName('')
+  }
+
+  const changeKind = async (c: Category, to: Kind) => {
+    const effect = turnPhrase(
+      to,
+      movements.filter((m) => m.categoryId === c.id),
+      money,
+    )
+    await setCategoryKind(c.id, to)
+    if (effect) toast(`«${c.name}» pasa a ${KIND_LABEL_PLURAL[to].toLowerCase()}. ${effect}`)
   }
 
   const run = async (fn: () => Promise<void>) => {
@@ -132,7 +144,7 @@ function CategoriesList() {
             group={categories.some((x) => x.parentId === c.id)}
             editing={editing}
             onChange={(patch) => run(() => updateCategory(c.id, patch))}
-            onKind={(k) => run(() => setCategoryKind(c.id, k))}
+            onKind={(k) => run(() => changeKind(c, k))}
             onDelete={() => setDeleting(c)}
           />
         ))}
@@ -145,7 +157,8 @@ function CategoriesList() {
         <DeleteDialog
           category={deleting}
           all={categories}
-          count={stats.own.get(deleting.id)?.count ?? 0}
+          movements={movements.filter((m) => m.categoryId === deleting.id)}
+          money={money}
           onClose={() => setDeleting(null)}
           onConfirm={(target) =>
             run(async () => {
@@ -189,6 +202,8 @@ function CategoryRow({
   const blocked = descendantIds([c.id], all)
   const parents = all.filter((p) => p.kind === c.kind && !blocked.has(p.id))
   const avg = stats && stats.months ? stats.total / stats.months : 0
+  // Ha vuelto más de lo que salió: con su «+», que en una lista de gastos no se espera.
+  const back = c.kind === 'expense' && (stats?.total ?? 0) > 0
 
   const saveBudget = () => {
     const n = budget.trim() ? parseAmount(budget) : null
@@ -246,7 +261,7 @@ function CategoryRow({
       </div>
 
       <input
-        className="min-w-32 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-medium outline-none hover:border-line focus:border-accent"
+        className="min-w-32 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-medium text-ellipsis outline-none hover:border-line focus:border-accent"
         value={name}
         onChange={(e) => setName(e.target.value)}
         onBlur={() => name.trim() && name !== c.name && onChange({ name: name.trim() })}
@@ -256,10 +271,10 @@ function CategoryRow({
 
       <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
         <span className="w-36 text-right text-xs whitespace-nowrap text-ink-muted" title={group ? 'Incluye sus subcategorías' : undefined}>
-          <span className="num">{stats?.count ?? 0}</span> mov. · <Money value={stats?.total ?? 0} compact />
+          <span className="num">{stats?.count ?? 0}</span> mov. · <Money value={stats?.total ?? 0} compact kind={back ? 'expense' : undefined} />
         </span>
         <span className="hidden w-24 text-right text-xs whitespace-nowrap text-ink-faint lg:inline" title="Media por mes con movimientos">
-          {avg ? `${fmtMoney(avg, { currency: settings.currency, locale: settings.locale, compact: true })}/mes` : ''}
+          {avg ? `${fmtMoney(avg, { currency: settings.currency, locale: settings.locale, compact: true, signed: back })}/mes` : ''}
         </span>
         {editing && (
           <select
@@ -333,19 +348,23 @@ function Popover({ trigger, label, children }: { trigger: ReactNode; label: stri
 function DeleteDialog({
   category,
   all,
-  count,
+  movements,
+  money,
   onClose,
   onConfirm,
 }: {
   category: Category
   all: Category[]
-  count: number
+  movements: Movement[]
+  money: (v: number) => string
   onClose: () => void
   onConfirm: (target: string | null) => void
 }) {
   const options = all.filter((c) => c.id !== category.id)
   const sameKind = options.filter((c) => c.kind === category.kind)
   const [target, setTarget] = useState(sameKind[0]?.id ?? options[0]?.id ?? '')
+  const to = options.find((c) => c.id === target)
+  const count = movements.length
   return (
     <Modal
       open
@@ -357,13 +376,18 @@ function DeleteDialog({
             Cancelar
           </Button>
           <Button variant="danger" disabled={count > 0 && !target} onClick={() => onConfirm(count > 0 ? target : null)}>
-            {count > 0 ? 'Pasarlos y borrar' : 'Borrar'}
+            {count === 0 ? 'Borrar' : count === 1 ? 'Pasarlo y borrar' : 'Pasarlos y borrar'}
           </Button>
         </>
       }
     >
       {count > 0 ? (
-        <Field label={`Tiene ${count} movimientos. ¿A qué categoría los paso?`} hint="Si eliges una de otro tipo, el signo de los importes se ajusta.">
+        <Field
+          label={
+            count === 1 ? 'Tiene 1 movimiento. ¿A qué categoría lo paso?' : `Tiene ${count.toLocaleString('es-ES')} movimientos. ¿A qué categoría los paso?`
+          }
+          hint={to && turnPhrase(to.kind, movements, money)}
+        >
           <select className="field" value={target} onChange={(e) => setTarget(e.target.value)}>
             {[...sameKind, ...options.filter((c) => c.kind !== category.kind)].map((c) => (
               <option key={c.id} value={c.id}>

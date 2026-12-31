@@ -1,5 +1,6 @@
 import { familyColor } from '../lib/color'
 import { preferredSpelling } from '../lib/text'
+import { weigh } from './aggregate'
 import { fmtMonth } from './format'
 import { monthKey } from './period'
 import type { Category, Movement } from './types'
@@ -14,7 +15,7 @@ export interface CityNode {
   id: string
   type: NodeType
   label: string
-  /** Suma de importes en valor absoluto. */
+  /** Lo gastado (o ingresado), con lo devuelto ya restado: si ha vuelto más de lo que salió, es negativo y no se dibuja. */
   value: number
   count: number
   color: string
@@ -54,14 +55,14 @@ export function buildHierarchy(movements: Movement[], categories: Category[], di
 
   const dominantColor = (ms: Movement[]): string => {
     const sums = new Map<string, number>()
-    for (const m of ms) sums.set(m.categoryId, (sums.get(m.categoryId) ?? 0) + Math.abs(m.amount))
+    for (const m of ms) sums.set(m.categoryId, (sums.get(m.categoryId) ?? 0) + weigh(m))
     let best: string | null = null
-    let max = -1
+    let max = -Infinity
     for (const [id, v] of sums) if (v > max) [best, max] = [id, v]
     return (best && byId.get(best)?.color) || NEUTRAL
   }
 
-  const stats = (ms: Movement[]) => ({ value: ms.reduce((a, m) => a + Math.abs(m.amount), 0), count: ms.length })
+  const stats = (ms: Movement[]) => ({ value: ms.reduce((a, m) => a + weigh(m), 0), count: ms.length })
 
   const build = (ms: Movement[], rest: Dim[], path: string, inherited: string | null, catParent: string | null): CityNode[] => {
     if (!rest.length) {
@@ -69,7 +70,7 @@ export function buildHierarchy(movements: Movement[], categories: Category[], di
         id: `${path}/m:${m.id}`,
         type: 'movement',
         label: m.concept,
-        value: Math.abs(m.amount),
+        value: weigh(m),
         count: 1,
         color: inherited ?? byId.get(m.categoryId)?.color ?? NEUTRAL,
         categoryId: m.categoryId,

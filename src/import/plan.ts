@@ -1,3 +1,4 @@
+import { returnCategoryIds } from '../model/autocat'
 import { looksLikeTransfer } from '../model/defaults'
 import { compileRules } from '../model/rules'
 import type { Category, ISODate, Kind, Movement, Rule } from '../model/types'
@@ -120,11 +121,15 @@ export function buildPlan(source: SourceFile, tables: TableConfig[], existing: E
   for (const r of rows) r.ruleCategoryId = compiled.categoryFor(r.concept, r.sourceKind, r.amount)
 
   const existingByIdentity = new Map(existing.categories.map((c) => [categoryIdentity(c.kind, c.name), c.id]))
+  // Lo que la hoja llama ingreso y aquí resta del gasto («Bizum recibidos») va a esa categoría, no a otra con su nombre.
+  const returns = returnCategoryIds(existing.categories)
+  const subtracts = new Set(existing.categories.filter((c) => c.kind === 'expense' && returns.has(c.id)).map((c) => normalizeKey(c.name)))
   const categories: PlannedCategory[] = []
   for (const [sourceKey, names] of catNames) {
     const sourceKind = sourceKey.split('|')[0] as Kind
     const name = preferredSpelling(names)
-    const kind = kindOverrides[sourceKey] ?? (looksLikeTransfer(name) ? 'transfer' : sourceKind)
+    const kind =
+      kindOverrides[sourceKey] ?? (looksLikeTransfer(name) ? 'transfer' : sourceKind === 'income' && subtracts.has(normalizeKey(name)) ? 'expense' : sourceKind)
     const fresh = rows.filter((r) => r.categorySourceKey === sourceKey && !r.duplicate && !r.ruleCategoryId)
     categories.push({
       sourceKey,

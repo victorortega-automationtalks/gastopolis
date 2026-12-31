@@ -87,7 +87,8 @@ const GAMMA: Record<Bucket, number> = { month: 1, week: 0.8, day: 0.6 }
  * El ancho es siempre parecido: muchos días quedan juntos y pocos meses, separados.
  */
 export function layoutRidge(data: BucketedSeries, { maxRows = 9, targetWidth = 72, spacingZ = 6, maxH = 22 }: RidgeOptions = {}): RidgeLayout {
-  let rows = data.rows
+  // Donde ha vuelto más de lo que salió no hay cresta que dibujar.
+  let rows = data.rows.filter((r) => r.total > 0)
   const n = data.frames.length
   if (rows.length > maxRows) {
     const rest = rows.slice(maxRows - 1)
@@ -112,7 +113,8 @@ export function layoutRidge(data: BucketedSeries, { maxRows = 9, targetWidth = 7
     depth: Math.max(1, k - 1) * spacingZ,
     maxH,
     rows: rows.map((r, i) => {
-      const heights = r.values.map((v) => Math.pow(v / max, GAMMA[data.bucket]) * maxH)
+      // Un día en el que vuelve más de lo que sale queda a ras de suelo (y un negativo elevado a 0,6 sería NaN).
+      const heights = r.values.map((v) => Math.pow(Math.max(0, v) / max, GAMMA[data.bucket]) * maxH)
       // La cámara mira desde +z: la fila 0 (la de más importe) queda al fondo, en z negativo.
       return { ...r, z: (i - (k - 1) / 2) * spacingZ, heights, profile: smoothProfile(heights, steps) }
     }),

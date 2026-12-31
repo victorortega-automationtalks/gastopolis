@@ -17,23 +17,23 @@ const names = (r: ReturnType<typeof classifyRows>[number]) => r.options.map((o) 
 
 describe('Clasificar', () => {
   it('agrupa el mismo comercio escrito de varias formas', () => {
-    expect(groupKey('Revolut**1271* Dublin 0000')).toBe(groupKey('Revolut**6553* Dublin 0100'))
+    expect(groupKey('Revolut**1234* Dublin 0000')).toBe(groupKey('Revolut**5678* Dublin 0100'))
     expect(groupKey('PAGO BIZUM - cena 12')).toBe('pago bizum cena')
   })
 
   it('solo entra lo que sigue sin clasificar, y primero lo que más arregla', () => {
     const ms = [
-      mv('Revolut**1271* Dublin 0000', -100, 'sin', '2026-01-02'),
-      mv('Revolut**6553* Dublin 0100', -50, 'sin', '2026-03-02'),
-      mv('Revolut**0414* Dublin 0000', -20, 'sin', '2026-02-02'),
+      mv('Revolut**1234* Dublin 0000', -100, 'sin', '2026-01-02'),
+      mv('Revolut**5678* Dublin 0100', -50, 'sin', '2026-03-02'),
+      mv('Revolut**9012* Dublin 0000', -20, 'sin', '2026-02-02'),
       mv('PAGO BIZUM - cena', -30, 'sin'),
       mv('Mercadona', -10, 'super'),
-      mv('Abalia Consulting S.L.', 1500, 'otros'),
+      mv('Zurbano Consulting S.L.', 1500, 'otros'),
     ]
     const groups = pendingGroups(ms, reserve)
     expect(groups.map((c) => [c.key, c.kind, c.ids.length])).toEqual([
       ['revolut', 'expense', 3],
-      ['abalia', 'income', 1],
+      ['zurbano', 'income', 1],
       ['pago bizum cena', 'expense', 1],
     ])
     expect(groups[0]).toMatchObject({ total: -170, from: '2026-01-02', to: '2026-03-02', rule: { matchType: 'contains', pattern: 'revolut' } })
@@ -55,10 +55,18 @@ describe('Clasificar', () => {
   })
 
   it('lo que reconoce el catálogo es seguro aunque haya que crear la categoría', () => {
-    const [row] = classifyRows([mv('Winamax Es 01', -5, 'sin')], cats, reserve)
+    const [row] = classifyRows([mv('Codere Es 01', -5, 'sin')], cats, reserve)
     expect(row).toMatchObject({ sure: true, hints: 1 })
     expect(row.options[0]).toMatchObject({ name: 'Apuestas y juego', auto: { key: 'betting' } })
     expect(row.options[0].categoryId).toBeUndefined()
+  })
+
+  it('una compra con tarjeta no es un traspaso, aunque antes acabara ahí', () => {
+    const tras = [...cats, { id: 'mis', name: 'Traspasos entre mis cuentas', kind: 'transfer' as const }]
+    const [row] = classifyRows([mv('Zurbabar Quelo SL', -6, 'mis'), mv('Zurbabar Quelo \\zurbalejos\\es2601010101', -8, 'sin')], tras, ['sin'])
+    expect(row.sure).toBe(false)
+    // Sin tarjeta de por medio, lo de antes vale.
+    expect(classifyRows([mv('Zurbabar Quelo SL', -6, 'mis'), mv('Zurbabar Quelo', -8, 'sin')], tras, ['sin'])[0].sure).toBe(true)
   })
 
   it('no da por seguro lo que no conoce, ni un comercio con categorías repartidas', () => {
@@ -87,7 +95,8 @@ describe('Clasificar', () => {
     ]
     const p = popularCategories(ms, all, reserve)
     expect(p.expense).toEqual(['super', 'gas', 'tras', 'ocio', 'viajes'])
-    expect(p.income).toEqual(['nomina', 'tras'])
+    // Lo que entra también puede ser dinero devuelto: detrás, las de gasto.
+    expect(p.income).toEqual(['nomina', 'tras', 'super', 'gas', 'ocio', 'viajes'])
   })
 
   it('mandar dinero a muchas personas no pone los traspasos por delante de las tiendas', () => {

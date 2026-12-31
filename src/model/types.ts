@@ -129,6 +129,10 @@ export interface ClassifiedEntry {
   items: { id: string; categoryId: string; kind: Kind }[]
   /** La regla que se creó para los que lleguen después. */
   ruleId?: string
+  /** Las reglas que se fueron con ellos (vuelven al deshacer). */
+  movedRules?: string[]
+  /** La categoría entera cambió de tipo sin moverse nada: cómo eran ella y las que colgaban de ella. */
+  turned?: Pick<Category, 'id' | 'kind' | 'parentId'>[]
 }
 
 export interface GoalContribution {
