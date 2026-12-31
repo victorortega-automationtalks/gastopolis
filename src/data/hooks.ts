@@ -5,7 +5,7 @@ import { applyFilters } from '../model/aggregate'
 import { DEFAULT_SETTINGS } from '../model/defaults'
 import { bookMovements } from '../model/payday'
 import { today } from '../model/period'
-import type { Account, Category, Goal, LeakDecision, Movement, Rule, Scenario, Settings } from '../model/types'
+import type { Account, Category, ClassifiedEntry, Goal, LeakDecision, Movement, Rule, Scenario, Settings } from '../model/types'
 import { useUI } from '../store/ui'
 import { queries } from './queries'
 import { reserveCategoryIds } from './repo'
@@ -102,6 +102,12 @@ export function useScenarios() {
 const EMPTY_A: Account[] = []
 export function useAccounts(): Account[] {
   return useLiveQuery(queries.accountsInOrder, []) ?? EMPTY_A
+}
+
+const EMPTY_H: ClassifiedEntry[] = []
+/** Lo decidido en Clasificar, lo último primero. */
+export function useClassified(): ClassifiedEntry[] {
+  return useLiveQuery(queries.classifiedNewestFirst, []) ?? EMPTY_H
 }
 
 /** La credencial de Enable Banking (undefined si no hay; null mientras carga). */

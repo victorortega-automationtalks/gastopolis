@@ -86,8 +86,24 @@ describe('Clasificar', () => {
       mv('Zurbarambla', -10, 'sin'),
     ]
     const p = popularCategories(ms, all, reserve)
-    expect(p.expense).toEqual(['super', 'tras', 'gas', 'ocio', 'viajes'])
+    expect(p.expense).toEqual(['super', 'gas', 'tras', 'ocio', 'viajes'])
     expect(p.income).toEqual(['nomina', 'tras'])
+  })
+
+  it('mandar dinero a muchas personas no pone los traspasos por delante de las tiendas', () => {
+    const all = [...cats, { id: 'tras', name: 'Traspasos', kind: 'transfer' as const }]
+    const ms = [...['Ana Ruiz', 'Luis Vega', 'Eva Mora', 'Ivan Rey'].map((c) => mv(c, -50, 'tras')), mv('Mercadona', -10, 'super')]
+    expect(popularCategories(ms, all, reserve).expense.slice(0, 2)).toEqual(['super', 'tras'])
+  })
+
+  it('no mezcla comercios que solo comparten la pasarela de pago, la ciudad o una palabra corriente', () => {
+    const keys = (...cs: string[]) => cs.map(groupKey)
+    expect(keys('Paypal *zurbashop99', 'Paypal *otracosa', 'Sumup *Bar Zeta')).toEqual(['zurbashop99', 'otracosa', 'bar zeta'])
+    expect(keys('Paypal', 'PayPal Europe S.a.r.l.')).toEqual(['paypal', 'paypal'])
+    expect(keys('Madrid Zurba 04774', 'Madrid Trinco')).toEqual(['madrid zurba', 'madrid trinco'])
+    // Corto y desconocido: solo, «zeno» saldría dentro de otras palabras. Una marca del catálogo, en cambio, basta.
+    expect(keys('Zeno Bazar 1', 'Lidl Cuenca', 'Lidl Madrid')).toEqual(['zeno bazar', 'lidl', 'lidl'])
+    expect(keys('Xz Trincolandia 22', 'Xz Trincolandia 23')).toEqual(['xz trincolandia', 'xz trincolandia'])
   })
 
   it('en la fila ampliada cada categoría tiene su hueco; lo propio que no cabe ocupa el último', () => {

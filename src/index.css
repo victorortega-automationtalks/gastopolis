@@ -158,7 +158,51 @@ body {
   }
 }
 
-/* Clasificar, fila ampliada: rejilla de categorías que guarda su alto al elegir, para que nada se mueva bajo el dedo. */
+/* Clasificar: lo hecho se marca, se pliega y deja su sitio a lo siguiente. */
+@keyframes row-out {
+  40% {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transform: translateX(1.5rem);
+  }
+}
+.row-out {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: row-out 0.32s ease-in both;
+  pointer-events: none;
+}
+.row-out > * {
+  min-height: 0;
+  overflow: hidden;
+}
+@keyframes pop {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.12);
+  }
+}
+.pop {
+  animation: pop 0.3s ease-out both;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.fade-in {
+  animation: fade-in 0.25s ease-out both;
+}
+
+/* Categorías de una fila: rejilla de botones iguales, siempre en el mismo sitio. */
 .option-grid {
   --cell: 2.25rem;
   display: grid;

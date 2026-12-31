@@ -1,4 +1,6 @@
 import { normalizeKey } from '../lib/text'
+import { cleanConcept, sameKey, sharedNotes } from '../model/concept'
+import { groupKey } from '../model/classify'
 import { realCurrency } from '../model/accounts'
 import { signFor } from '../model/aggregate'
 import { classify, type AutoContext } from '../model/autocat'
@@ -99,30 +101,7 @@ export function maskIban(iban?: string): string | undefined {
 
 // ── Conceptos ────────────────────────────────────────────────────────────────
 
-const NOISE = [
-  /^(compra|pago) (con )?(tarj(eta)?\.?|tj\.?)( (credito|debito|crédito|débito))?( en)?\s*/i,
-  /^pago (movil|móvil|contactless|con movil|con móvil) en\s*/i,
-  /^(adeudo|cargo) (recibo|domiciliacion|domiciliación|por domiciliación)( de)?\s*/i,
-  /^recibo( de)?\s*/i,
-  /^transf(erencia)?\.?( recibida| emitida| inmediata| sepa)?( de| a favor de| a)?\s+/i,
-  /^bizum( recibido| enviado)?( de| a)?\s+/i,
-  /^card transaction:?\s*/i,
-]
-
-const titleCase = (s: string) => s.toLowerCase().replace(/(^|[\s.\-/'(])(\p{L})/gu, (_, a: string, b: string) => a + b.toUpperCase())
-
-/**
- * Concepto legible a partir de lo que manda el banco: sin «COMPRA TARJ. 4012XXXXXXXX1234», sin la tarjeta enmascarada
- * ni la fecha que algunos bancos repiten, y sin gritar (las mayúsculas pasan a tipo título).
- */
-export function cleanConcept(raw: string): string {
-  let s = raw.replace(/\s+/g, ' ').trim()
-  s = s.replace(/\b\d{4,6}[X*•]{4,}\d{3,4}\b/gi, ' ').replace(/\b(fecha|fec\.?)\s*(oper(acion|ación)?\.?)?\s*\d{2}[/-]\d{2}([/-]\d{2,4})?/gi, ' ')
-  for (const re of NOISE) s = s.replace(re, '')
-  s = s.replace(/\s+/g, ' ').replace(/^[\s,.:;-]+|[\s,:;-]+$/g, '')
-  if (s && s === s.toUpperCase() && /\p{L}/u.test(s)) s = titleCase(s)
-  return s || raw.trim() || 'Movimiento del banco'
-}
+export { cleanConcept }
 
 /** Texto del movimiento: la contraparte y la información del pago, sin repetir. */
 function rawText(tx: EbTransaction): string {
@@ -181,6 +160,21 @@ export interface Categorizer {
   auto?: { ctx: AutoContext; ids: Map<string, string> }
 }
 
+/** El último movimiento clasificado de cada comercio y sentido, calculado una vez por historial. */
+const shopIndexes = new WeakMap<Movement[], Map<string, string>>()
+function shopIndex(history: Movement[], reserve: Set<string>): Map<string, string> {
+  let index = shopIndexes.get(history)
+  if (!index) {
+    index = new Map()
+    for (const m of history) {
+      const k = `${m.amount < 0 ? 'expense' : 'income'}|${groupKey(m.concept)}`
+      if (m.amount && !reserve.has(m.categoryId) && !k.endsWith('|') && !index.has(k)) index.set(k, m.id)
+    }
+    shopIndexes.set(history, index)
+  }
+  return index
+}
+
 /**
  * Categoría para un movimiento nuevo: tus reglas; luego la que tuvo ese concepto (con el mismo sentido) si la elegiste
  * tú o el catálogo, no si se quedó «sin clasificar»; luego la clasificación automática; y si no, «sin clasificar».
@@ -194,13 +188,12 @@ export function categorize(d: Draft, c: Categorizer): Category {
   const key = normalizeKey(d.concept)
   const reserve = new Set([c.fallback.expense, c.fallback.income])
   const sameSign = (m: Movement) => Math.sign(m.amount) === Math.sign(d.amount) && !reserve.has(m.categoryId)
-  // Igual, o el mismo comercio escrito de otra forma («Mercadona S.A.» y «Mercadona»): uno empieza por el otro, o
-  // comparten la primera palabra (de 4 letras o más).
-  const first = key.split(' ')[0]
+  // Igual, o el mismo comercio escrito de otra forma («Mercadona S.A.» y «Mercadona»): uno empieza por el otro, o se
+  // agrupan juntos en Clasificar. No basta con la primera palabra: «Madrid …» o «Paypal …» son muchos comercios.
   const prev =
     c.history.find((m) => m.conceptKey === key && sameSign(m)) ??
     c.history.find((m) => sameSign(m) && m.conceptKey.length >= 4 && (key.startsWith(m.conceptKey) || m.conceptKey.startsWith(key))) ??
-    (first.length >= 4 ? c.history.find((m) => sameSign(m) && m.conceptKey.split(' ')[0] === first) : undefined)
+    c.history.find((m) => m.id === shopIndex(c.history, reserve).get(`${sign}|${groupKey(d.concept)}`))
   const byHistory = byId.get(prev?.categoryId ?? '')
   if (fits(byHistory)) return byHistory!
   const guess = c.auto && classify(d, c.auto.ctx)
@@ -208,6 +201,8 @@ export function categorize(d: Draft, c: Categorizer): Category {
   if (fits(byAuto)) return byAuto!
   return byId.get(c.fallback[sign])!
 }
+
+const withNote = (note: string | undefined, raw?: string) => (note ? { notes: note, bankText: raw } : { notes: raw })
 
 export interface SyncPlan {
   /** Movimientos nuevos para guardar. */
@@ -244,6 +239,7 @@ export function reconcile(
     if (list) list.push(m)
     else byCents.set(k, [m])
   }
+  const notes = sharedNotes(existing)
   const used = new Set<string>()
   const plan: SyncPlan = { added: [], linked: [], skipped: 0 }
   for (const d of drafts) {
@@ -271,7 +267,8 @@ export function reconcile(
       conceptKey: normalizeKey(d.concept),
       categoryId: c.id,
       tags: [],
-      notes: d.raw,
+      // Una nota que ya pusiste a todos los iguales vale también para este.
+      ...withNote(notes.get(sameKey(d)), d.raw),
       source: 'bank',
       createdAt: now,
       accountId: account.id,

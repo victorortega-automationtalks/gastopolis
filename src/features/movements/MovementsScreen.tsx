@@ -1,8 +1,8 @@
 import { shownDate } from '../../model/payday'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import clsx from 'clsx'
-import { ArrowDown, ArrowUp, Check, FileSpreadsheet, Landmark, ListChecks, PenLine, Search, Sparkles, Trash2, X } from 'lucide-react'
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { ArrowDown, ArrowLeft, ArrowUp, Check, FileSpreadsheet, Landmark, ListChecks, PenLine, Search, Sparkles, Trash2, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useAccounts, useCategoryMap, useCategories, useFilteredMovements, useSettings, useUnclassifiedCount } from '../../data/hooks'
 import { deleteMovements, recategorize, restoreMovements } from '../../data/repo'
 import { withAlpha } from '../../lib/color'
@@ -14,6 +14,7 @@ import type { Account, Movement } from '../../model/types'
 import { useUI } from '../../store/ui'
 import { Button, Card, CategoryChip, Money, Stat } from '../../ui/components/primitives'
 import { CategoryIcon } from '../../ui/icons'
+import { navItem } from '../../ui/nav'
 import { useCompact } from '../../ui/useCompact'
 import { AccountIcon } from '../accounts/AccountTile'
 import { offerRule } from '../categories/offerRule'
@@ -30,6 +31,8 @@ export function MovementsScreen() {
   const categories = useCategories()
   const filters = useUI((s) => s.filters)
   const setFilters = useUI((s) => s.setFilters)
+  const focus = useUI((s) => s.focus)
+  const navigate = useUI((s) => s.navigate)
   const compact = useCompact()
   const toast = useUI((s) => s.toast)
   const [sort, setSort] = useState<Sort>({ key: 'date', dir: -1 })
@@ -126,7 +129,13 @@ export function MovementsScreen() {
         </Card>
       )}
 
-      <QuickChips fresh={fresh.size} />
+      {focus ? (
+        <Button className="sticky top-0 z-20 self-start !bg-surface-solid shadow-lg" onClick={() => navigate(focus.from)}>
+          <ArrowLeft size={15} /> Volver a {navItem(focus.from).label}
+        </Button>
+      ) : (
+        <QuickChips fresh={fresh.size} />
+      )}
 
       {(selected.size > 0 || selecting) && (
         <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-accent/40 bg-surface-solid px-3 py-2 shadow-lg">
@@ -283,6 +292,7 @@ function MovementCards({
   const byDay = sort.key === 'date'
   const items = useMemo<ListItem[]>(() => (byDay ? groupByDay(rows) : rows.map((movement) => ({ type: 'movement', movement }))), [rows, byDay])
   const now = today()
+  const focusId = useUI((s) => s.focus?.id)
 
   // Dónde empieza la lista dentro de la página: cambia con lo que hay encima (avisos, selección…).
   const [offset, setOffset] = useState(0)
@@ -308,6 +318,8 @@ function MovementCards({
     overscan: 10,
     scrollMargin: offset,
   })
+  const at = focusId ? items.findIndex((it) => it.type === 'movement' && it.movement.id === focusId) : -1
+  useScrollTo(v, at, offset > 0)
 
   return (
     <div>
@@ -354,7 +366,11 @@ function MovementCards({
               key={item.key}
               onClick={() => (selecting ? onToggle(m.id) : onOpen(m.id))}
               aria-pressed={selecting ? isSel : undefined}
-              className={clsx('absolute inset-x-0 flex items-center gap-3 border-b border-line/60 px-1 text-left', isSel && 'bg-accent/10')}
+              className={clsx(
+                'absolute inset-x-0 flex items-center gap-3 border-b border-line/60 px-1 text-left',
+                isSel && 'bg-accent/10',
+                m.id === focusId && FOCUSED,
+              )}
               style={style}
             >
               <span
@@ -388,6 +404,22 @@ function MovementCards({
   )
 }
 
+/** El movimiento al que se ha venido desde otra pantalla. */
+const FOCUSED = 'rounded-lg bg-accent/15 ring-2 ring-accent ring-inset'
+
+/** Lleva la lista hasta una fila, una vez que se sabe dónde empieza la lista. */
+function useScrollTo(v: { scrollToIndex: (i: number, o: { align: 'center' }) => void }, index: number, ready = true) {
+  const list = useRef(v)
+  useEffect(() => {
+    list.current = v
+  })
+  useEffect(() => {
+    if (index < 0 || !ready) return
+    const f = requestAnimationFrame(() => list.current.scrollToIndex(index, { align: 'center' }))
+    return () => cancelAnimationFrame(f)
+  }, [index, ready])
+}
+
 const bookedMonth = (m: Movement) => fmtMonth(m.date.slice(0, 7), true).split(' ')[0]
 
 function MovementTable({
@@ -411,6 +443,9 @@ function MovementTable({
   const accounts = useAccountMap()
   const parent = useRef<HTMLDivElement>(null)
   const v = useVirtualizer({ count: rows.length, getScrollElement: () => parent.current, estimateSize: () => 52, overscan: 12 })
+  const focusId = useUI((s) => s.focus?.id)
+  const at = focusId ? rows.findIndex((m) => m.id === focusId) : -1
+  useScrollTo(v, at)
 
   const Head = ({ k, children, className }: { k: SortKey; children: string; className?: string }) => (
     <button
@@ -450,6 +485,7 @@ function MovementTable({
                 className={clsx(
                   'absolute inset-x-0 grid cursor-pointer grid-cols-[2rem_6.5rem_1fr_13rem_8rem] items-center gap-3 border-b border-line/60 px-3 text-sm transition hover:bg-surface-2',
                   isSel && 'bg-accent/10',
+                  m.id === focusId && FOCUSED,
                 )}
                 style={{ top: item.start, height: item.size }}
               >

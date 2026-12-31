@@ -180,6 +180,22 @@ describe('sincronización: del banco a movimientos', () => {
     ])
   })
 
+  it('un comercio nuevo no hereda la categoría de otro solo por empezar igual, y sí la nota de los iguales', () => {
+    const note = { amount: -9, concept: 'Zurba Uno 1101', conceptKey: 'zurba uno 1101', categoryId: 'super', notes: 'Cuota del club' }
+    const history = [
+      mv({ id: 'h', date: '2026-09-01', amount: -30, concept: 'Madrid Zurba', conceptKey: 'madrid zurba', categoryId: 'super' }),
+      mv({ id: 'n1', date: '2026-07-01', ...note }),
+      mv({ id: 'n2', date: '2026-08-01', ...note }),
+    ]
+    const drafts = toDrafts([
+      tx({ amount: '8', entry_reference: 'A', remittance_information: ['MADRID TRINCO'] }),
+      tx({ amount: '9', entry_reference: 'B', remittance_information: ['COMPRA TARJ. 5402XXXXXXXX1234 ZURBA UNO 1202'] }),
+    ])
+    const [a, b] = reconcile(drafts, { id: 'bbva' }, history, [], categorizer(history), 0).added
+    expect(a.categoryId).toBe('sin')
+    expect(b).toMatchObject({ categoryId: 'super', notes: 'Cuota del club', bankText: 'COMPRA TARJ. 5402XXXXXXXX1234 ZURBA UNO 1202' })
+  })
+
   it('lo que tu historial deja «sin clasificar» lo resuelve la clasificación automática; lo que elegiste tú, no', () => {
     const history = [
       mv({ id: 'h', date: '2026-09-01', amount: -30, concept: 'Repsol', conceptKey: 'repsol', categoryId: 'sin' }),

@@ -22,6 +22,8 @@ export interface Movement {
   merchantId?: string
   tags: string[]
   notes?: string
+  /** Texto original del banco, cuando `notes` lleva una nota tuya. */
+  bankText?: string
   source: 'import' | 'manual' | 'sample' | 'bank'
   importBatchId?: string
   createdAt: number
@@ -113,6 +115,20 @@ export interface Rule {
   set: { categoryId?: string; merchantId?: string }
   priority: number
   enabled: boolean
+}
+
+/** Una decisión tomada en Clasificar: qué se puso y cómo estaba antes, para poder cambiarla o deshacerla. */
+export interface ClassifiedEntry {
+  id: string
+  at: number
+  /** El comercio, tal como se enseñaba. */
+  name: string
+  categoryId: string
+  /** Por si la categoría se borra después. */
+  categoryName: string
+  items: { id: string; categoryId: string; kind: Kind }[]
+  /** La regla que se creó para los que lleguen después. */
+  ruleId?: string
 }
 
 export interface GoalContribution {
@@ -212,4 +228,5 @@ export interface Backup {
   decisions?: LeakDecision[]
   scenarios?: Scenario[]
   accounts?: Account[]
+  classified?: ClassifiedEntry[]
 }
