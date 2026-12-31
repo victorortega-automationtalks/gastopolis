@@ -44,6 +44,14 @@ describe('rendimiento con 12.000 movimientos', () => {
   it('cada cálculo de pantalla tarda poco', () => {
     expect(movements.length).toBeGreaterThan(11000)
     const all = time('filtros', () => applyFilters(movements, { ...DEFAULT_FILTERS, period: { preset: 'all' } }, categories, asOf))
+    time('filtros finos y búsqueda', () =>
+      applyFilters(
+        movements,
+        { ...DEFAULT_FILTERS, period: { preset: 'all' }, search: 'zz qq', fine: { min: '1', without: 'zz', repeat: 'dup', weekdays: [1, 2, 3, 4, 5] } },
+        categories,
+        asOf,
+      ),
+    )
     const expenses = all.filter((m) => m.kind === 'expense')
     const root = time('jerarquía de la Ciudad', () => buildHierarchy(expenses, categories, ['category', 'concept'], 'Gastos'))
     time('WinDirStat: treemap con relieve (1600×500, ×2)', () => {

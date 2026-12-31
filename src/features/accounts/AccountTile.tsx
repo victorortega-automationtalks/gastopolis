@@ -38,7 +38,7 @@ export function AccountTile({ account: a, summary: s, now, onEdit }: { account: 
         : a.bank?.lastError
   const sub = a.bank ? [a.bank.aspsp.name, a.bank.ibanMasked].filter(Boolean).join(' · ') : KIND_LABEL[a.kind]
   const open = () => {
-    setFilters({ accountIds: [a.id], kinds: KINDS, origin: 'all', search: '', categoryIds: [] })
+    setFilters({ accountIds: [a.id], kinds: KINDS, origin: 'all', search: '', fine: undefined, categoryIds: [] })
     navigate('movimientos')
   }
   return (

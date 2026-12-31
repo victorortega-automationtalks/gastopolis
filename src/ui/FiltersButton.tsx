@@ -1,13 +1,16 @@
 import clsx from 'clsx'
-import { FileSpreadsheet, Landmark, PenLine, SlidersHorizontal, Sparkles } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
-import { useAccounts, useMovements } from '../data/hooks'
+import { FileSpreadsheet, Landmark, PenLine, Search, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { useAccounts, useCategories, useFilteredMovements, useMovements, useSettings } from '../data/hooks'
+import { applyFilters } from '../model/aggregate'
 import { KIND_LABEL_PLURAL } from '../model/defaults'
 import { activeFilterCount } from '../model/movementList'
-import { NEW_DAYS, NO_ACCOUNT, type Origin } from '../model/period'
+import { NEW_DAYS, NO_ACCOUNT, today, type Origin } from '../model/period'
 import { KINDS, type Kind } from '../model/types'
 import { useUI } from '../store/ui'
 import { Button, Field, Modal, Segmented } from './components/primitives'
+import { AmountFilter, CategoryFilter, ConceptFilter, FilterChip, MoreFilters } from './FineFilters'
+import { periodLabel } from './periodLabel'
 
 /** Todo, o solo un tipo. Pulsar «Gastos» enseña los gastos (antes los quitaba, justo lo contrario de lo que se espera). */
 export function KindFilter({ className }: { className?: string }) {
@@ -35,22 +38,7 @@ export function KindFilter({ className }: { className?: string }) {
   )
 }
 
-function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={on}
-      className={clsx(
-        'flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition',
-        on ? 'border-accent-2 bg-accent-2/10 text-ink' : 'border-line text-ink-muted hover:text-ink',
-      )}
-    >
-      {children}
-    </button>
-  )
-}
-
-/** Tipo, cuenta y origen detrás de un solo botón: se usan de vez en cuando y ocupaban media pantalla antes de la lista. */
+/** Todos los filtros detrás de un solo botón: se usan de vez en cuando y ocupaban media pantalla antes de la lista. */
 export function FiltersButton({ kinds }: { kinds: boolean }) {
   const [open, setOpen] = useState(false)
   const filters = useUI((s) => s.filters)
@@ -67,23 +55,28 @@ export function FiltersButton({ kinds }: { kinds: boolean }) {
         open={open}
         onClose={() => setOpen(false)}
         title="Filtros"
+        wide
         footer={
           <>
             <Button
               variant="ghost"
               className="mr-auto"
               disabled={!n}
-              onClick={() => setFilters({ ...(kinds ? { kinds: KINDS } : {}), accountIds: [], categoryIds: [], origin: 'all' })}
+              onClick={() => setFilters({ ...(kinds ? { kinds: KINDS } : {}), accountIds: [], categoryIds: [], origin: 'all', fine: undefined })}
             >
               Quitar todos
             </Button>
             <Button variant="primary" onClick={() => setOpen(false)}>
-              Ver resultados
+              {kinds ? <ResultCount /> : 'Ver resultados'}
             </Button>
           </>
         }
       >
-        <div className="space-y-5">
+        <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
+          {kinds && n > 0 && <Elsewhere />}
+          <AmountFilter />
+          <ConceptFilter />
+          <CategoryFilter />
           {kinds && (
             <Field group label="Tipo" className="lg:hidden">
               <KindFilter className="w-full [&>button]:flex-1 [&>button]:px-1" />
@@ -91,9 +84,40 @@ export function FiltersButton({ kinds }: { kinds: boolean }) {
           )}
           <AccountFilter />
           <OriginFilter />
+          <MoreFilters />
         </div>
       </Modal>
     </>
+  )
+}
+
+/** Cuántos quedan según se ponen filtros: se sabe si ha servido sin cerrar la ventana. */
+function ResultCount() {
+  const { filtered } = useFilteredMovements()
+  return <>{filtered.length ? `Ver ${filtered.length.toLocaleString('es-ES')} ${filtered.length === 1 ? 'movimiento' : 'movimientos'}` : 'Sin resultados'}</>
+}
+
+/** Por defecto solo se ve el mes en curso, y lo que se busca por importe o concepto suele ser de antes. */
+function Elsewhere() {
+  const { fiscalYearStart } = useSettings()
+  const { all, filtered } = useFilteredMovements()
+  const categories = useCategories()
+  const filters = useUI((s) => s.filters)
+  const setFilters = useUI((s) => s.setFilters)
+  const total = useMemo(
+    () => applyFilters(all, { ...filters, period: { preset: 'all' } }, categories, today(), fiscalYearStart).length,
+    [all, filters, categories, fiscalYearStart],
+  )
+  const more = total - filtered.length
+  if (more <= 0) return null
+  return (
+    <button
+      onClick={() => setFilters({ period: { preset: 'all' } })}
+      className="flex items-center gap-1.5 justify-self-start text-left text-sm font-medium text-accent-2 hover:underline sm:col-span-2"
+    >
+      <Search size={14} className="shrink-0" /> Hay {more.toLocaleString('es-ES')} más fuera de «{periodLabel(filters.period, fiscalYearStart)}»: buscar en todo
+      el historial
+    </button>
   )
 }
 
@@ -106,20 +130,20 @@ function AccountFilter() {
   return (
     <Field group label="Cuenta">
       <div className="flex flex-wrap gap-2">
-        <Chip on={!ids.length} onClick={() => setFilters({ accountIds: [] })}>
+        <FilterChip on={!ids.length} onClick={() => setFilters({ accountIds: [] })}>
           Todas
-        </Chip>
+        </FilterChip>
         {accounts
           .filter((a) => !a.archived)
           .map((a) => (
-            <Chip key={a.id} on={ids.includes(a.id)} onClick={() => toggle(a.id)}>
+            <FilterChip key={a.id} on={ids.includes(a.id)} onClick={() => toggle(a.id)}>
               <span className="h-2 w-2 rounded-full" style={{ background: a.color }} />
               {a.name}
-            </Chip>
+            </FilterChip>
           ))}
-        <Chip on={ids.includes(NO_ACCOUNT)} onClick={() => toggle(NO_ACCOUNT)}>
+        <FilterChip on={ids.includes(NO_ACCOUNT)} onClick={() => toggle(NO_ACCOUNT)}>
           Sin cuenta
-        </Chip>
+        </FilterChip>
       </div>
     </Field>
   )
@@ -143,18 +167,18 @@ function OriginFilter() {
   }, [movements, since])
   const chip = (value: Origin, label: string, n: number, Icon: typeof Landmark) =>
     n > 0 && (
-      <Chip on={origin === value} onClick={() => setFilters({ origin: value })}>
+      <FilterChip on={origin === value} onClick={() => setFilters({ origin: value })}>
         <Icon size={12} />
         {label}
         <span className="num text-ink-faint">{n}</span>
-      </Chip>
+      </FilterChip>
     )
   return (
     <Field group label="Origen">
       <div className="flex flex-wrap gap-2">
-        <Chip on={origin === 'all'} onClick={() => setFilters({ origin: 'all' })}>
+        <FilterChip on={origin === 'all'} onClick={() => setFilters({ origin: 'all' })}>
           Todo
-        </Chip>
+        </FilterChip>
         {chip('new', 'Nuevo del banco', counts.new, Sparkles)}
         {chip('bank', 'Banco', counts.bank, Landmark)}
         {chip('manual', 'A mano', counts.manual, PenLine)}

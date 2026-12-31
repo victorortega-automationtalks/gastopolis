@@ -26,6 +26,7 @@ export function CategorySelect({
   disabled,
   ref,
   extra = [],
+  creatable = true,
   'aria-label': label,
 }: {
   value: string
@@ -38,6 +39,8 @@ export function CategorySelect({
   ref?: Ref<HTMLDivElement>
   /** Opciones propias encima de la lista (p. ej. una categoría propuesta que aún no existe). */
   extra?: { value: string; label: string }[]
+  /** En un filtro no se crean: una categoría nueva está vacía. */
+  creatable?: boolean
   'aria-label'?: string
 }) {
   const categories = useCategories()
@@ -117,7 +120,7 @@ export function CategorySelect({
             {o.label}
           </option>
         ))}
-        <option value={NEW}>＋ Nueva categoría…</option>
+        {creatable && <option value={NEW}>＋ Nueva categoría…</option>}
         {options.map((c) => (
           <option key={c.id} value={c.id}>
             {categoryLabel(c, categories)}

@@ -51,7 +51,7 @@ export function AccountsScreen() {
     )
   }
   const showNew = () => {
-    setFilters({ accountIds: [], origin: 'new', period: { preset: 'all' }, search: '', categoryIds: [] })
+    setFilters({ accountIds: [], origin: 'new', period: { preset: 'all' }, search: '', fine: undefined, categoryIds: [] })
     navigate('movimientos')
   }
 

@@ -210,7 +210,7 @@ function LookStep({ c, money, onLeave }: { c: MonthClose; money: MoneyFn; onLeav
       </>
     )
   const see = () => {
-    setFilters({ categoryIds: [l.categoryId], search: '', period: { preset: 'custom', from: `${c.month}-01`, to: monthEndOf(c.month) } })
+    setFilters({ categoryIds: [l.categoryId], search: '', fine: undefined, period: { preset: 'custom', from: `${c.month}-01`, to: monthEndOf(c.month) } })
     navigate('movimientos')
     onLeave()
   }

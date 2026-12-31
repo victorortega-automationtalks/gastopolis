@@ -292,7 +292,7 @@ function HeroCard({ d, month, money, onReview }: { d: Data; month: string; money
   const navigate = useUI((s) => s.navigate)
   const openCause = (id: string) => {
     const period = month === monthKey(today()) ? DEFAULT_FILTERS.period : { preset: 'custom' as const, from: `${month}-01`, to: monthEndOf(month) }
-    setFilters({ categoryIds: [id], search: '', period })
+    setFilters({ categoryIds: [id], search: '', fine: undefined, period })
     navigate('movimientos')
   }
   const calm = diff != null && Math.abs(diff) < Math.max(5, (usual ?? 0) * 0.03)
@@ -567,7 +567,7 @@ function CityCard({ d, month }: { d: Data; month: string }) {
   const setFilters = useUI((s) => s.setFilters)
   const colors = useSceneColors()
   const open = () => {
-    setFilters({ period: { preset: 'custom', from: `${month}-01`, to: monthEndOf(month) } })
+    setFilters({ fine: undefined, period: { preset: 'custom', from: `${month}-01`, to: monthEndOf(month) } })
     navigate('ciudad')
   }
   return (
