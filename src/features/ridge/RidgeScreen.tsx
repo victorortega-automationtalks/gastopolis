@@ -88,7 +88,7 @@ export function RidgeScreen() {
 
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div className="over-scene relative min-h-0 flex-1 overflow-hidden">
         {!empty && (
           <div className="absolute inset-x-0 top-0 bottom-[calc(var(--bar)+4.5rem)] md:bottom-[4.5rem] lg:bottom-0">
             <Suspense fallback={<div className="flex h-full items-center justify-center text-ink-muted">Cargando…</div>}>

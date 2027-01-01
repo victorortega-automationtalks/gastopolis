@@ -44,6 +44,7 @@ import {
   restoreMovements,
   saveBankSecret,
   saveScenario,
+  saveSettings,
   setAccountBalance,
   setBudgets,
   setCategoryKind,
@@ -489,6 +490,14 @@ describe('copias y ejemplo', () => {
     await restoreBackup(validateBackup(JSON.parse(JSON.stringify(backup))))
     expect(await db.movements.count()).toBe(5)
     expect(() => validateBackup({ app: 'otra' })).toThrow()
+  })
+
+  it('al restaurarla en otro equipo se queda la calidad gráfica de ese equipo, y cuenta como copia hecha', async () => {
+    await saveSettings({ quality: 'high', theme: 'polar', lastBackupAt: undefined })
+    const backup = await exportBackup()
+    await saveSettings({ quality: 'low', theme: 'neon' })
+    await restoreBackup(validateBackup(JSON.parse(JSON.stringify(backup))))
+    expect(await getSettings()).toMatchObject({ quality: 'low', theme: 'polar', lastBackupAt: Date.parse(backup.exportedAt) })
   })
 
   it('carga y retira los datos de ejemplo sin tocar los propios', async () => {

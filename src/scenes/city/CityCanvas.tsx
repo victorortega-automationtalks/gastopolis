@@ -7,7 +7,7 @@ import { shade } from '../../lib/color'
 import { hashString } from '../../lib/random'
 import { fmtDate, fmtMoney, fmtPercent } from '../../model/format'
 import type { CityNode } from '../../model/hierarchy'
-import type { ResolvedQuality, SceneColors } from '../common'
+import { sceneDpr, type ResolvedQuality, type SceneColors } from '../common'
 import { ambientFor } from './ambient'
 import { FogRig, Sky } from '../shared/atmosphere'
 import { LabelLayer, LabelProjector, type LabelSpec } from '../shared/labels'
@@ -343,7 +343,7 @@ export function CityCanvas(props: CityCanvasProps) {
     <div className="absolute inset-0">
       <Canvas
         shadows={high ? 'percentage' : false}
-        dpr={high ? [1, 2] : 1}
+        dpr={sceneDpr(quality)}
         gl={{ antialias: true, powerPreference: 'high-performance' }}
         camera={{ position: [80, 90, 110], fov: 38, near: 0.5, far: 5000 }}
         onPointerMissed={() => props.onSelect(null)}

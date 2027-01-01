@@ -137,8 +137,10 @@ body {
   .glass {
     background: var(--surface);
     border: 1px solid var(--line);
-    backdrop-filter: blur(18px) saturate(140%);
-    -webkit-backdrop-filter: blur(18px) saturate(140%);
+  }
+  /* Lo que flota sobre una escena o un gráfico va casi opaco: con edificios o cintas detrás, el cristal no se lee. */
+  .over-scene {
+    --surface: color-mix(in srgb, var(--surface-solid) 84%, transparent);
   }
   .num {
     font-family: var(--font-mono);

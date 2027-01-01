@@ -542,6 +542,7 @@ export async function restoreBackup(b: Backup): Promise<void> {
     'rw',
     [db.categories, db.movements, db.merchants, db.rules, db.goals, db.batches, db.decisions, db.scenarios, db.accounts, db.classified, db.settings],
     async () => {
+      const { quality } = await getSettings()
       await clearAll()
       await db.categories.bulkAdd(b.categories)
       await db.movements.bulkAdd(b.movements)
@@ -553,7 +554,9 @@ export async function restoreBackup(b: Backup): Promise<void> {
       await db.scenarios.bulkAdd(b.scenarios ?? [])
       await db.accounts.bulkAdd(b.accounts ?? [])
       await db.classified.bulkAdd(b.classified ?? [])
-      await db.settings.put({ ...DEFAULT_SETTINGS, ...b.settings, id: 'settings' })
+      // La calidad gráfica es de cada equipo: la del PC no vale para el iPhone. Y lo restaurado ya está en una copia: esa.
+      const lastBackupAt = Date.parse(b.exportedAt) || b.settings.lastBackupAt
+      await db.settings.put({ ...DEFAULT_SETTINGS, ...b.settings, id: 'settings', quality, lastBackupAt })
     },
   )
   await refreshCategoryColors()

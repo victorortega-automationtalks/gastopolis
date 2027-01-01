@@ -288,7 +288,7 @@ export function LabScreen() {
         {/* Visualización y objetivos */}
         <div className="flex flex-col gap-4 lg:col-span-8">
           <Card className="relative overflow-hidden p-0">
-            <div className="absolute inset-x-0 top-0 z-10 flex flex-wrap items-center gap-2 p-3">
+            <div className="over-scene absolute inset-x-0 top-0 z-10 flex flex-wrap items-center gap-2 p-3">
               <div className="glass rounded-xl px-3 py-1.5 text-sm font-semibold">{view === 'horizonte' ? 'Horizonte' : 'Proyección'}</div>
               <Segmented<View>
                 value={view}

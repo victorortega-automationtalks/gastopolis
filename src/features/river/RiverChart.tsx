@@ -163,7 +163,7 @@ export function RiverChart({
 
       {hl && (
         <div
-          className="glass pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-lg px-2.5 py-1.5 text-xs shadow-xl"
+          className="glass over-scene pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-lg px-2.5 py-1.5 text-xs shadow-xl"
           style={{ left: pointer?.x ?? (hl.x0 + hl.x1) / 2, top: (pointer?.y ?? (hl.sy + hl.ty) / 2) - 12 }}
         >
           <span className="font-medium">

@@ -196,7 +196,7 @@ export function CityScreen() {
 
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div className="over-scene relative min-h-0 flex-1 overflow-hidden">
         {!empty && (
           // En móvil el lienzo acaba encima de la hoja inferior plegada (y de la barra de navegación).
           <div className="absolute inset-x-0 top-0 bottom-[calc(var(--bar)+4.5rem)] md:bottom-[4.5rem] lg:bottom-0">

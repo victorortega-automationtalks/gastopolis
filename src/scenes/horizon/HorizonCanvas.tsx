@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, type ComponentRef } from 'react'
 import * as THREE from 'three'
 import { fmtMoney, fmtMonth } from '../../model/format'
 import { addMonths } from '../../model/series'
-import type { ResolvedQuality, SceneColors } from '../common'
+import { sceneDpr, type ResolvedQuality, type SceneColors } from '../common'
 import { ambientFor } from '../city/ambient'
 import { FogRig, Sky } from '../shared/atmosphere'
 import { LabelLayer, LabelProjector, type LabelSpec } from '../shared/labels'
@@ -266,7 +266,7 @@ export function HorizonCanvas(props: HorizonCanvasProps) {
   return (
     <div className="absolute inset-0">
       <Canvas
-        dpr={high ? [1, 2] : 1}
+        dpr={sceneDpr(quality)}
         gl={{ antialias: true, powerPreference: 'high-performance' }}
         camera={{ position: [20, 20, 30], fov: 42, near: 0.5, far: 5000 }}
       >
