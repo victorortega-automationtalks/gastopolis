@@ -55,6 +55,11 @@
   --aurora-2: rgb(8 145 178 / 0.08);
 }
 
+:root {
+  /* Lo que ocupa la barra de abajo del móvil, con el margen de la barra de inicio del iPhone. */
+  --bar: calc(4rem + env(safe-area-inset-bottom));
+}
+
 @theme inline {
   --color-canvas: var(--canvas);
   --color-canvas-2: var(--canvas-2);

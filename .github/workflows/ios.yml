@@ -7,6 +7,7 @@ on:
     paths: ['ios/**', 'src/platform/**', 'index.html', 'vite.config.ts', '.github/workflows/ios.yml']
   push:
     branches: [main]
+  workflow_call: # desde release.yml
   workflow_dispatch:
 
 concurrency:
@@ -40,21 +41,27 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm run build
-      - name: Encender un iPhone en español
+      - name: Encender un iPhone en español (va a su ritmo mientras se compila la web)
         run: |
           id=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name == "iPhone 17")] | last.udid')
-          prefs="$HOME/Library/Developer/CoreSimulator/Devices/$id/data/Library/Preferences"
-          mkdir -p "$prefs"
-          defaults write "$prefs/.GlobalPreferences.plist" AppleLanguages -array es-ES
-          defaults write "$prefs/.GlobalPreferences.plist" AppleLocale -string es_ES
-          xcrun simctl boot "$id"
           echo "IPHONE=$id" >> "$GITHUB_ENV"
+          nohup bash -c "
+            xcrun simctl bootstatus $id -b
+            xcrun simctl spawn $id defaults write 'Apple Global Domain' AppleLanguages -array es-ES
+            xcrun simctl spawn $id defaults write 'Apple Global Domain' AppleLocale -string es_ES
+            xcrun simctl shutdown $id
+            xcrun simctl bootstatus $id -b
+          " > "$RUNNER_TEMP/iphone.log" 2>&1 &
+      - run: npm ci
+      - run: npm run build
+      - name: Compilar
+        run: |
+          xcodebuild build-for-testing -project ios/Gastopolis.xcodeproj -scheme Gastopolis -destination "id=$IPHONE" -derivedDataPath ios/build/derived -quiet
+          cat "$RUNNER_TEMP/iphone.log"
       - name: Probar la app
         run: |
           set -o pipefail
-          xcodebuild test -project ios/Gastopolis.xcodeproj -scheme Gastopolis -destination "id=$IPHONE" \
+          xcodebuild test-without-building -project ios/Gastopolis.xcodeproj -scheme Gastopolis -destination "id=$IPHONE" \
             -derivedDataPath ios/build/derived -resultBundlePath ios/build/pruebas.xcresult
       - name: Sacar las capturas
         if: always()

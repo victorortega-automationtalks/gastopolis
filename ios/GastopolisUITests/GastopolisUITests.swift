@@ -13,7 +13,7 @@ final class GastopolisUITests: XCTestCase {
     func testLosDatosSeQuedanYLaCopiaVaYVuelve() {
         app.launch()
         tap(button("Ver con datos de ejemplo"))
-        XCTAssert(text("Este mes").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssert(text("Llevas gastado").waitForExistence(timeout: 20), app.debugDescription)
         snapshot("1 Inicio")
 
         tap(button("Explorar"))
@@ -23,8 +23,10 @@ final class GastopolisUITests: XCTestCase {
 
         // Cerrada del todo y abierta otra vez: sigue todo.
         app.terminate()
+        let start = Date()
         app.launch()
-        XCTAssert(text("Este mes").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssert(text("Llevas gastado").waitForExistence(timeout: 20), app.debugDescription)
+        print("RESULTADO segundo arranque \(Date().timeIntervalSince(start)) s")
 
         openSettings()
         tap(button("Hacer copia"))

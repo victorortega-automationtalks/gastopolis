@@ -11,10 +11,16 @@ Tu dinero como una ciudad en 3D. Importa tu Excel de gastos y explóralo bloque 
 ## Instalar
 
 - **Windows:** descarga `Gastopolis_x.y.z_x64-setup.exe` de la última release y ejecútalo (no pide permisos de administrador). Al no estar firmado, Windows avisa la primera vez: «Más información» → «Ejecutar de todas formas».
-- **iPhone:** abre la web app en Safari → Compartir → «Añadir a pantalla de inicio». Desde ahí se abre como una app, sin barras del navegador, y funciona sin conexión.
+- **iPhone** (iPhone 8 o posterior, con iOS 16.4 como mínimo): `Gastopolis_x.y.z.ipa`, la app nativa. Apple solo instala apps firmadas, así que se firma con tu Apple ID desde el ordenador (vale uno gratuito), por ejemplo con [Sideloadly](https://sideloadly.io):
+  1. En Windows, instala iTunes e iCloud desde la web de Apple (no desde Microsoft Store) y Sideloadly.
+  2. Conecta el iPhone por cable, acepta «Confiar», arrastra el `.ipa` a Sideloadly, escribe tu Apple ID y pulsa «Start».
+  3. En el iPhone, activa Ajustes → Privacidad y seguridad → Modo de desarrollador y confía en tu Apple ID en Ajustes → General → VPN y gestión de dispositivos.
+  4. Con un Apple ID gratuito la firma dura **7 días**: Sideloadly la renueva solo si el PC está encendido y ve el iPhone por Wi‑Fi o cable. Con una cuenta de desarrollador de Apple (de pago) dura un año.
+
+  Para actualizar o renovar, instala encima **con el mismo Apple ID**: los datos se quedan. Si borras la app, se borran con ella.
 - **Pasar datos del PC al iPhone (o al revés):** Ajustes → «Hacer copia» (cifrada con contraseña) y en el otro dispositivo «Restaurar copia».
 
-Para publicar una versión: sube una etiqueta `v*` (`git tag v0.6.0 && git push origin v0.6.0`) y GitHub compila el instalador y la web app en un borrador de release.
+Para publicar una versión: sube una etiqueta `v*` (`git tag v0.6.0 && git push origin v0.6.0`) y GitHub compila el instalador de Windows y el `.ipa` en un borrador de release.
 
 ## Desarrollar
 
@@ -25,6 +31,7 @@ npm test           # Vitest: importador, repositorio, consultas
 npm run build      # tsc + build de producción en dist/
 npm run app:dev    # la app de escritorio (Tauri) con recarga en caliente
 npm run app:build:windows   # instalador de Windows desde Linux (cargo-xwin + nsis)
+ios/build-ipa.sh   # la app de iPhone, sin firmar (solo en un Mac con Xcode; en GitHub, el workflow «iPhone»)
 ```
 
 ## Qué hace ya
@@ -49,7 +56,7 @@ npm run app:build:windows   # instalador de Windows desde Linux (cargo-xwin + ns
 
 ## Stack
 
-React 19 · TypeScript · Vite · Tailwind 4 · Zustand · Dexie · SheetJS · three.js con react-three-fiber, drei y postprocessing · d3-hierarchy · gráficos SVG propios · Tauri 2 (Windows) · vite-plugin-pwa (iPhone).
+React 19 · TypeScript · Vite · Tailwind 4 · Zustand · Dexie · SheetJS · three.js con react-three-fiber, drei y postprocessing · d3-hierarchy · gráficos SVG propios · Tauri 2 (Windows) · Swift y WKWebView (iPhone).
 
 ## Estructura
 
@@ -62,6 +69,7 @@ src/
   features/    pantallas: city, import, movements, categories, settings…
   ui/          shell, navegación, componentes base, iconos
   store/       estado de UI (Zustand): ruta, filtros, modales, avisos
-  platform/    lo que cambia entre navegador y app de Windows: guardar archivos, service worker
+  platform/    lo que cambia entre Windows, iPhone y navegador: guardar archivos, banco, service worker
 src-tauri/     la app de Windows (Tauri): ventana, «Guardar como», CSP
+ios/           la app de iPhone (Swift): sirve dist/ desde dentro y abre la hoja de compartir; su prueba en el simulador
 ```
