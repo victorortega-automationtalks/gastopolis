@@ -1,7 +1,8 @@
 import { createStarterCategories, loadSample } from '../../data/repo'
 import { useUI } from '../../store/ui'
+import { RestoreButton } from '../settings/backup'
 
-/** Primera vez: importar, ver un ejemplo o empezar en blanco. */
+/** Primera vez: importar, ver un ejemplo, empezar en blanco o traer los datos de otro dispositivo. */
 export function Welcome() {
   const openImport = useUI((s) => s.openImport)
   const editMovement = useUI((s) => s.editMovement)
@@ -42,6 +43,9 @@ export function Welcome() {
           <div className="font-display font-semibold">Empezar en blanco</div>
           <p className="mt-1 text-sm text-ink-muted">Te dejo unas categorías básicas y apuntas movimientos a mano.</p>
         </button>
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-3 text-sm text-ink-muted">
+        ¿Ya la usas en otro dispositivo? <RestoreButton />
       </div>
     </div>
   )

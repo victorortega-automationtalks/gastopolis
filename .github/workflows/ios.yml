@@ -63,10 +63,10 @@ jobs:
           xcodebuild test-without-building -project ios/Gastopolis.xcodeproj -scheme Gastopolis -destination "id=$IPHONE" \
             -derivedDataPath ios/build/derived -resultBundlePath ios/build/pruebas.xcresult
       - name: Sacar las capturas
-        if: always()
+        if: ${{ !cancelled() }}
         run: xcrun xcresulttool export attachments --path ios/build/pruebas.xcresult --output-path ios/build/capturas
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ !cancelled() }}
         with:
           name: iphone-capturas
           path: ios/build/capturas
