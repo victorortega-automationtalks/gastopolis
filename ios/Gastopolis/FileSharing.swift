@@ -33,12 +33,19 @@ final class FileSharing: NSObject, WKScriptMessageHandlerWithReply {
         guard let presenter, presenter.presentedViewController == nil else { return false }
         return await withCheckedContinuation { continuation in
             var pending: CheckedContinuation<Bool, Never>? = continuation
+            let finish = { (sent: Bool) in
+                pending?.resume(returning: sent)
+                pending = nil
+            }
             let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
             sheet.completionWithItemsHandler = { activity, completed, _, _ in
-                // Al cancelar una opción (p. ej. «Guardar en Archivos») la hoja sigue abierta: aún no hay respuesta.
-                guard completed || activity == nil else { return }
-                pending?.resume(returning: completed)
-                pending = nil
+                if completed || activity == nil { return finish(completed) }
+                // Se ha cancelado una opción (p. ej. «Guardar en Archivos») y la hoja sigue abierta: aún no hay respuesta.
+                // Si se ha cerrado con ella no habrá otro aviso, y la app se quedaría esperando.
+                Task {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    if presenter.presentedViewController == nil { finish(false) }
+                }
             }
             presenter.present(sheet, animated: true)
         }
