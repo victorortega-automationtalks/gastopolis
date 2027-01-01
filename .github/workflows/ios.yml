@@ -51,16 +51,15 @@ jobs:
             xcrun simctl spawn $id defaults write 'Apple Global Domain' AppleLocale -string es_ES
             xcrun simctl shutdown $id
             xcrun simctl bootstatus $id -b
+            echo LISTO
           " > "$RUNNER_TEMP/iphone.log" 2>&1 &
       - run: npm ci
       - run: npm run build
       - name: Compilar
-        run: |
-          xcodebuild build-for-testing -project ios/Gastopolis.xcodeproj -scheme Gastopolis -destination "id=$IPHONE" -derivedDataPath ios/build/derived -quiet
-          cat "$RUNNER_TEMP/iphone.log"
+        run: xcodebuild build-for-testing -project ios/Gastopolis.xcodeproj -scheme Gastopolis -destination "id=$IPHONE" -derivedDataPath ios/build/derived -quiet
       - name: Probar la app
         run: |
-          set -o pipefail
+          until grep -q LISTO "$RUNNER_TEMP/iphone.log"; do sleep 2; done
           xcodebuild test-without-building -project ios/Gastopolis.xcodeproj -scheme Gastopolis -destination "id=$IPHONE" \
             -derivedDataPath ios/build/derived -resultBundlePath ios/build/pruebas.xcresult
       - name: Sacar las capturas
