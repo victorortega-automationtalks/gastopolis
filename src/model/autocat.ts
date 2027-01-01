@@ -1,10 +1,14 @@
 import { normalizeKey } from '../lib/text'
-import type { Category, Kind, Movement } from './types'
+import { ibansOf } from './accounts'
+import { sameAccount } from './iban'
+import { shopKey } from './mcc'
+import type { Account, Category, Kind, Movement } from './types'
 
 /**
  * Clasificación automática de movimientos por su concepto, sin red: un catálogo de comercios y palabras habituales en
  * los extractos de bancos españoles, más tres pistas que salen de tus propios datos (tu nombre, quién te paga la nómina
- * y quién te paga otros trabajos). Lo usan la sincronización con el banco (para lo nuevo), Clasificar y la revisión de lo
+ * y quién te paga otros trabajos) y lo que dice el banco aparte del concepto (el IBAN del otro lado, el tipo de comercio).
+ * Lo usan la sincronización con el banco (para lo nuevo), Clasificar y la revisión de lo
  * que no cuadra (`model/review.ts`). Siempre por detrás de tus reglas y de lo que tú hayas clasificado a mano.
  */
 
@@ -960,6 +964,9 @@ const COMPANY = any(
   'cooperativa',
 )
 
+/** ¿Es el nombre de una empresa? */
+export const isCompany = (name: string) => COMPANY.test(words(name))
+
 /** Organismos y entidades que pagan trabajos (arbitrajes, clases, colaboraciones), aunque su nombre suene a tienda. */
 const INSTITUTION = any('federacion', 'asociacion', 'fundacion', 'school', 'universidad', 'ayuntamiento', 'club', 'comunidad de madrid', 'cooperativa')
 
@@ -1006,25 +1013,50 @@ const BIG = 600
 export interface AutoContext {
   /** Tu nombre, en palabras: un movimiento a tu nombre es un traspaso entre tus cuentas. */
   selfTokens: string[]
+  /** Tu nombre entero, como lo escribe cada banco que lo dice. */
+  holders?: string[][]
   /** Quien te paga la nómina (dos primeras palabras del concepto). */
   payroll: Set<string>
   /** Empresas que te pagan algo que no es nómina (trabajos, colaboraciones…). */
   work: Set<string>
+  /** Los IBAN de tus cuentas: lo que va a uno de ellos o viene de él es un traspaso, ponga lo que ponga. */
+  ibans?: string[]
 }
 
 const payerKey = (concept: string) => words(concept).trim().split(' ').slice(0, 2).join(' ')
 
 type Sample = Pick<Movement, 'concept' | 'amount' | 'date'>
 
+/** El titular de una cuenta, en palabras, si es una sola persona: «GARCÍA LÓPEZ, ANA» → garcia, lopez, ana. */
+function holderTokens(name: string): string[] | undefined {
+  if (/[/;&]| y /i.test(name) || COMPANY.test(words(name))) return undefined
+  const ws = words(name)
+    .trim()
+    .split(' ')
+    .filter((t) => t.length > 1 && !NOT_NAME.has(t))
+  return ws.length >= 2 && ws.some((t) => GIVEN.has(t)) ? ws : undefined
+}
+
+/** ¿Es el nombre de una o varias personas? Hay bancos que llaman a cada cuenta como a su titular. */
+export const isPersonName = (name: string) => name.split(/[/;&]| y /i).some((x) => !!holderTokens(x))
+
+/** El nombre y el primer apellido: con eso se te reconoce aunque un banco no ponga el segundo. */
+function shortName(ws: string[]): string[] {
+  const surname = ws.find((t) => !GIVEN.has(t))
+  return [...ws.filter((t) => GIVEN.has(t)), ...(surname ? [surname] : [])]
+}
+
 /**
  * Pistas de tus propios datos:
  * - Tu nombre: el nombre de persona que aparece tanto en lo que entra como en lo que sale (te mandas dinero de una
  *   cuenta a otra). Se queda con las palabras comunes del par más repetido («Ana García» y «Ana García López» → ana garcia).
  *   Un nombre de pila manda sobre lo demás (una hucha también va y viene), y tus hermanos comparten apellidos, no nombre.
+ *   Si el banco dice de quién es la cuenta (`accounts`), eres tú y nadie más: con tu pareja también va y viene dinero.
  * - Nómina: una empresa que te paga al menos tres meses distintos, con una mediana de 600 € o más.
  * - Trabajos: el resto de empresas que te pagan y a las que no compras nada.
  */
-export function autoContext(movements: Sample[]): AutoContext {
+export function autoContext(movements: Sample[], accounts: Pick<Account, 'bank' | 'match'>[] = []): AutoContext {
+  const me = accounts.map((a) => holderTokens(a.bank?.info?.holder ?? '')).filter((x) => !!x)
   const ins = new Map<string, { tokens: string[]; n: number }>()
   const outs = new Map<string, { tokens: string[]; n: number }>()
   const payers = new Map<string, { months: Set<string>; amounts: number[]; named: boolean }>()
@@ -1056,6 +1088,7 @@ export function autoContext(movements: Sample[]): AutoContext {
     for (const b of outs.values()) {
       const common = a.tokens.filter((t) => b.tokens.includes(t))
       const given = common.some((t) => GIVEN.has(t))
+      if (me.length && !me.some((name) => common.every((t) => name.includes(t)))) continue
       if (common.length >= 2 && (given || ![...a.tokens, ...b.tokens].some((t) => GIVEN.has(t)))) pairs.push({ tokens: common, n: a.n + b.n, given })
     }
   pairs.sort((a, b) => Number(b.given) - Number(a.given) || b.n - a.n || b.tokens.length - a.tokens.length)
@@ -1071,7 +1104,7 @@ export function autoContext(movements: Sample[]): AutoContext {
     else if (!shops.has(k)) work.add(k)
   }
   // Una compra y su devolución en una tienda con nombre de persona también van y vienen: con dos no basta.
-  return { selfTokens: best?.tokens ?? [], payroll, work }
+  return { selfTokens: best?.tokens ?? (me[0] ? shortName(me[0]) : []), holders: me, payroll, work, ibans: accounts.flatMap(ibansOf) }
 }
 
 /**
@@ -1114,10 +1147,63 @@ function merchantOf(w: string): AutoKey | undefined {
  * entra, un ingreso o un traspaso si lo es; y si es dinero que te devuelven (un comercio, un amigo que te paga su parte de
  * la cena), la categoría de gasto de la que resta: no has ganado nada, has gastado menos.
  */
-export function classify(m: Pick<Movement, 'concept' | 'amount'>, ctx: AutoContext = EMPTY): AutoCategory | undefined {
+export function classify(m: Pick<Movement, 'concept' | 'amount' | 'details'>, ctx: AutoContext = EMPTY): AutoCategory | undefined {
+  return isBetweenMine(m, ctx) || isToMe(m, ctx) ? AUTO_CATEGORIES.ownTransfer : (byConcept(m, ctx) ?? pick(byCodes(m)))
+}
+
+const pick = (k?: AutoKey) => (k ? AUTO_CATEGORIES[k] : undefined)
+
+/** El otro lado es una cuenta tuya: lo dice su IBAN. */
+export const isBetweenMine = (m: Pick<Movement, 'details'>, ctx: AutoContext): boolean => {
+  const account = m.details?.peer?.account
+  return !!account && !!ctx.ibans?.some((i) => sameAccount(i, account))
+}
+
+/** Operaciones que no mueven dinero de una cuenta a otra, aunque el banco ponga tu nombre en los dos lados. */
+const NOT_MOVED = any(
+  'compras?',
+  'tarj(?:eta)?',
+  'recibos?',
+  'adeudo',
+  'cuota',
+  'comision(?:es)?',
+  'intereses',
+  'liquidacion',
+  'cajero',
+  'reintegro',
+  'impuestos?',
+  'prestamo',
+  'hipoteca',
+  'devolucion',
+  'refund',
+)
+const NOT_MOVED_CODE = /^(?:CCRD|MCRD|RDDT|IDDT|CNTR|CHRG|FEES|COM[METI]|INTR|TAXE|SALA|CWDL|CDPT|POSD)$/
+
+/**
+ * El banco dice que quien envía o recibe eres tú: dinero tuyo que cambia de sitio, aunque hayas escrito «viajes». Vale con
+ * que a uno de los dos nombres le falte un apellido, pero no con que sea otro: padres e hijos comparten lo demás.
+ */
+export function isToMe({ concept, details: d }: Pick<Movement, 'concept' | 'details'>, { holders = [], selfTokens }: AutoContext): boolean {
+  const other = d?.peer?.name ? holderTokens(d.peer.name) : undefined
+  if (!other || d?.mcc || d?.card || d?.mandate) return false
+  if ([d?.op?.code, d?.op?.sub].some((c) => c && NOT_MOVED_CODE.test(c)) || NOT_MOVED.test(words(concept))) return false
+  const me = holders.length ? holders : selfTokens.length > 1 ? [selfTokens] : []
+  return me.some((name) => (name.length < other.length ? name.every((t) => other.includes(t)) : other.every((t) => name.includes(t))))
+}
+
+/** Si el concepto no dice nada, lo que dicen los códigos del banco: qué operación es o qué vende el comercio. */
+function byCodes({ amount, details }: Pick<Movement, 'amount' | 'details'>): AutoKey | undefined {
+  const op = details?.op?.sub ?? ''
+  if (/^(?:CHRG|FEES|COM[METI])$/.test(op)) return 'fees'
+  if (op === 'TAXE') return 'taxes'
+  if (op === 'INTR') return amount > 0 ? 'interest' : 'fees'
+  if (op === 'SALA' && amount > 0) return 'payroll'
+  return shopKey(details?.mcc)
+}
+
+function byConcept(m: Pick<Movement, 'concept' | 'amount'>, ctx: AutoContext): AutoCategory | undefined {
   const w = words(m.concept)
   const out = m.amount < 0
-  const pick = (k?: AutoKey) => (k ? AUTO_CATEGORIES[k] : undefined)
   const isExpense = (k?: AutoKey) => !!k && AUTO_CATEGORIES[k].kind === 'expense'
   // Lo que devuelve un comercio puede llevar delante tu nombre: se mira antes.
   const back = !out && firstMatch(INCOME_CATALOG, w) !== 'taxRefund' ? REFUND.exec(w)?.[1] : undefined

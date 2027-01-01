@@ -27,6 +27,13 @@ import { autoContext } from './autocat'
 import { classifyRows } from './classify'
 import { reviewPlan, reviewStored } from './review'
 import { suggestRules } from './ruleSuggest'
+import { accountsOverview } from './accounts'
+import { alikeOf } from './alike'
+import { payOptions } from './fineFilter'
+import { otherSide } from './transfers'
+import { destinations, findLinks } from './virtual'
+import { settle } from './yield'
+import type { Account } from './types'
 
 /**
  * Rendimiento con 12.000 movimientos en 8 años y 900 comercios. Los límites son holgados (la máquina de CI es lenta
@@ -94,6 +101,27 @@ describe('rendimiento con 12.000 movimientos', () => {
     const ctx = time('revisión: lo que se sabe de ti', () => autoContext(messy))
     const review = time('revisión de lo guardado', () => reviewStored(messy, categories, [], ctx, []))
     time('revisión: qué cambia', () => reviewPlan(review, {}))
+    // Dos cuentas virtuales con sus intereses y todo lo demás en un banco.
+    const base: Account = { id: 'otra', name: 'Otra', kind: 'other', color: '#000000', order: 1, opening: 1000, balanceAt: Date.parse('2018-11-01') }
+    const accounts: Account[] = [
+      { ...base, id: 'hucha', match: { words: ['ahorro'] }, interest: { rate: 2.5, tax: 19, every: 'month', next: '2018-12-01', day: 1 } },
+      { ...base, match: { ibans: ['ES9020800000000000000100'] } },
+    ]
+    const links = time('cuentas virtuales: reconocer traspasos', () => findLinks(messy, accounts, ['sin']))
+    expect(links.length).toBeGreaterThan(90)
+    const at = new Map(links.map((l) => [l.id, l.accountId]))
+    const linked = messy.map((m) => ({ ...m, accountId: 'banco', peerAccountId: at.get(m.id) }))
+    expect(time('cuentas virtuales: intereses de 8 años', () => settle(accounts[0], linked, asOf))!.added.length).toBeGreaterThan(90)
+    time('cuentas virtuales: destinos sin dueño', () => destinations(messy, accounts, categories))
+    time('cuentas: resumen', () => accountsOverview(accounts, linked, '2026-10', 'EUR'))
+    time('ficha: otros como este', () => alikeOf(messy[500], messy))
+    time('ficha: el otro lado', () =>
+      otherSide(
+        messy.find((m) => m.kind === 'transfer')!,
+        messy,
+      ),
+    )
+    time('filtros: formas de pago', () => payOptions(messy))
     time('Laboratorio (10 años)', () => project(baselineFrom(movements, categories, asOf), [], { ...DEFAULT_ASSUMPTIONS, years: 10 }))
     if (import.meta.env.PERF) console.table(timings.map(([n, ms]) => ({ cálculo: n, ms: Math.round(ms * 10) / 10 })))
     for (const [name, ms] of timings) expect(ms, name).toBeLessThan(1500)

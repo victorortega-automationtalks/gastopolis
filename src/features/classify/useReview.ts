@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
-import { useCategories, useMovements, useRawMovements, useReviewKept, useRules } from '../../data/hooks'
+import { useCategories, useLoadedAccounts, useMovements, useRawMovements, useReviewKept, useRules } from '../../data/hooks'
 import { reserveCategoryIds } from '../../data/repo'
+import { ibansOf } from '../../model/accounts'
 import { autoContext } from '../../model/autocat'
 import { resolvePeriod, today } from '../../model/period'
 import { reviewEffect, reviewPlan, reviewStored, type Effect, type Review, type ReviewChoices, type ReviewPlan } from '../../model/review'
@@ -22,31 +23,35 @@ export function useReview(): Review | undefined {
   const categories = useCategories()
   const rules = useRules()
   const kept = useReviewKept(categories)
+  const accounts = useLoadedAccounts()
   const sign = useMemo(
     () =>
       kept &&
+      accounts &&
       JSON.stringify([
         kept.size,
         categories.map((c) => [c.id, c.name, c.kind]),
         rules.map((r) => [r.id, r.matchType, r.pattern, r.enabled, r.priority, r.set.categoryId]),
+        // Cada sincronización toca las cuentas: aquí solo cuenta de quién son.
+        accounts.map((a) => [ibansOf(a), a.bank?.info?.holder]),
       ]),
-    [kept, categories, rules],
+    [kept, accounts, categories, rules],
   )
   const last = useStore()
   const stale = last.movements !== movements || last.sign !== sign
   useEffect(() => {
-    if (!stale || !kept || !movements.length || !categories.length) return
+    if (!stale || !kept || !accounts || !movements.length || !categories.length) return
     const t = setTimeout(
       () =>
         useStore.setState({
           movements,
           sign,
-          review: reviewStored(movements, categories, rules, autoContext(movements), reserveCategoryIds(categories), kept),
+          review: reviewStored(movements, categories, rules, autoContext(movements, accounts), reserveCategoryIds(categories), kept),
         }),
       WAIT,
     )
     return () => clearTimeout(t)
-  }, [stale, sign, kept, movements, categories, rules])
+  }, [stale, sign, kept, accounts, movements, categories, rules])
   return movements.length ? last.review : undefined
 }
 

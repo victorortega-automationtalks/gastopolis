@@ -1,3 +1,4 @@
+import { outflow } from './accounts'
 import { addMonths, rootIndex } from './series'
 import type { Category, ISODate, Movement } from './types'
 
@@ -74,7 +75,7 @@ export function baselineFrom(movements: Movement[], categories: Category[], asOf
     else if (m.kind === 'expense') {
       const id = root(m.categoryId)
       expenseByCat.set(id, (expenseByCat.get(id) ?? 0) - m.amount)
-    } else setAside -= m.amount
+    } else setAside += outflow(m)
   }
   const k = Math.max(1, months.length)
   for (const [id, v] of expenseByCat) expenseByCat.set(id, v / k)

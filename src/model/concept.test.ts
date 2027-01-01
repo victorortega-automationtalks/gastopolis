@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { displayName, sameGroups, sharedNotes, userNote } from './concept'
+import { bankTextOf, displayName, noteFields, sameGroups, sharedNotes, userNote } from './concept'
 
 const mv = (id: string, concept: string, amount: number, date: string, notes?: string) => ({ id, concept, amount, date, notes })
 
@@ -9,8 +9,17 @@ describe('conceptos', () => {
     expect(displayName('Zurba**1234* Dublin 0000')).toBe('Zurba Dublin')
     expect(displayName('Paypal *tienda2024')).toBe('Paypal tienda2024')
     expect(displayName('Plan 2 familiar')).toBe('Plan 2 familiar')
+    // B100 es un banco, no un código.
+    expect(displayName('Traspaso a B100')).toBe('Traspaso a B100')
     // Si no quedara nada que leer, el texto tal cual.
     expect(displayName('000123456')).toBe('000123456')
+    // El banco dice quién cobra y lo repite en el texto.
+    expect(displayName('ZURBA ENERGIA SAU Recibo Zurba Energía')).toBe('ZURBA ENERGIA')
+    expect(displayName('Ana García López TRANSFERENCIA DE ANA GARCIA LOPEZ')).toBe('Ana García López')
+    expect(displayName('Zurba AB ZURBA')).toBe('Zurba')
+    // Si además dice algo, o se llama así, entero.
+    expect(displayName('Ana García Transferencia a Zurba')).toBe('Ana García Transferencia a Zurba')
+    for (const c of ['Bora Bora', 'Zurba Energía SAU', 'Recibo Zurba']) expect(displayName(c)).toBe(c)
   })
 
   it('junta los del mismo nombre e importe, aunque cambien los códigos', () => {
@@ -23,6 +32,22 @@ describe('conceptos', () => {
       [-10, ['b', 'a'], 'Cuota'],
       [-25, ['c'], undefined],
     ])
+  })
+
+  it('tu nota y el texto del banco no se pisan, cambies lo que cambies', () => {
+    const text = 'COMPRA TARJ. 1234XXXXXXXX9876 ZURBA'
+    const cases: [string, string | undefined, object][] = [
+      ['Zurba', undefined, { notes: text, bankText: undefined }],
+      ['Zurba', 'Cumple de Eva', { notes: 'Cumple de Eva', bankText: text }],
+      ['Bazar de Eva', undefined, { notes: undefined, bankText: text }],
+      ['Bazar de Eva', 'Cumple', { notes: 'Cumple', bankText: text }],
+    ]
+    for (const [concept, note, saved] of cases) {
+      const fields = noteFields(concept, note, text)
+      expect(fields).toEqual(saved)
+      expect([bankTextOf({ concept, ...fields }), userNote({ concept, ...fields })]).toEqual([text, note])
+    }
+    expect(noteFields('Zurba', '', undefined)).toEqual({ notes: undefined, bankText: undefined })
   })
 
   it('el texto original del banco no es una nota tuya', () => {

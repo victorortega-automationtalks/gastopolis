@@ -29,3 +29,7 @@ playwright-report
 
 # Datos reales: nunca al repo
 *.xlsm
+
+# Xcode
+ios/build
+xcuserdata

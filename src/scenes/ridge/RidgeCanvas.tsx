@@ -6,7 +6,7 @@ import * as THREE from 'three'
 import { shade } from '../../lib/color'
 import { fmtMoney } from '../../model/format'
 import { bucketLabel } from '../../model/ridgeSeries'
-import type { ResolvedQuality, SceneColors } from '../common'
+import { sceneDpr, type ResolvedQuality, type SceneColors } from '../common'
 import { ambientFor } from '../city/ambient'
 import { FogRig, Sky } from '../shared/atmosphere'
 import { LabelLayer, LabelProjector, type LabelSpec } from '../shared/labels'
@@ -360,7 +360,7 @@ export function RidgeCanvas(props: RidgeCanvasProps) {
   return (
     <div className="absolute inset-0">
       <Canvas
-        dpr={high ? [1, 2] : 1}
+        dpr={sceneDpr(quality)}
         gl={{ antialias: true, powerPreference: 'high-performance' }}
         camera={{ position: [-40, 50, 90], fov: 36, near: 0.5, far: 5000 }}
         onPointerMissed={() => props.onHover(null)}

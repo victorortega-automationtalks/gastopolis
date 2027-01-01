@@ -3,7 +3,7 @@ import { useSettings } from '../data/hooks'
 
 export type ResolvedQuality = 'high' | 'low'
 
-/** «Auto» baja a ligera en móviles y equipos modestos: sin sombras, sin bloom, resolución 1×. */
+/** «Auto» baja a ligera en móviles y equipos modestos: sin sombras, sin bloom y con menos resolución (`sceneDpr`). */
 export function useQuality(): ResolvedQuality {
   const { quality } = useSettings()
   if (quality !== 'auto') return quality
@@ -11,6 +11,12 @@ export function useQuality(): ResolvedQuality {
   const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer: coarse)').matches
   const weak = (nav.hardwareConcurrency ?? 8) <= 4 || (nav.deviceMemory ?? 8) <= 4
   return mobile || weak ? 'low' : 'high'
+}
+
+/** Puntos del lienzo por cada punto de la pantalla. En ligera, 1×; en el móvil, 1,5×: tiene el triple de puntos y a 1× se ve borrosa. */
+export function sceneDpr(quality: ResolvedQuality): number | [number, number] {
+  if (quality === 'high') return [1, 2]
+  return matchMedia('(pointer: coarse)').matches ? [1, 1.5] : 1
 }
 
 export interface SceneColors {

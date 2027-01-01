@@ -1,3 +1,4 @@
+import { outflow } from './accounts'
 import { weigh } from './aggregate'
 import { rootIndex } from './series'
 import type { Category, ISODate, Movement } from './types'
@@ -54,7 +55,7 @@ export function balanceBetween(movements: Movement[], categories: Category[], fr
   for (const m of movements) {
     if (!inRange(m.date)) continue
     if (m.kind === 'transfer') {
-      saved -= m.amount
+      saved += outflow(m)
       continue
     }
     const map = sums[m.kind]

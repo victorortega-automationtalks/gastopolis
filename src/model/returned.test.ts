@@ -4,11 +4,13 @@ import { growthIndex } from '../scenes/city/growth'
 import { layoutCity } from '../scenes/city/layout'
 import { layoutRidge } from '../scenes/ridge/layout'
 import { amountAs, grossOf, shareOf, totals, turnPhrase } from './aggregate'
+import { dailyAllowance } from './allowance'
 import { balanceBetween } from './balance'
 import { calendarMonth } from './calendar'
 import { categoryStats } from './categoryStats'
 import { DEFAULT_SETTINGS } from './defaults'
 import { moneyFlow } from './flow'
+import { goalEntries } from './goals'
 import { buildHierarchy } from './hierarchy'
 import { budgetStatus, monthProjection, noSpendStreak, usualPace } from './insights'
 import { baselineFrom, leverMonthly } from './lab'
@@ -18,7 +20,8 @@ import { detectRecurring } from './recurring'
 import { buildReports } from './reports/build'
 import { seriesByBucket } from './ridgeSeries'
 import { monthlyByCategory, monthlyTotals } from './series'
-import type { Category, Kind, Movement } from './types'
+import { fromPocket } from './transfers'
+import type { Category, Goal, Kind, Movement } from './types'
 
 /** Lo que te devuelven está en gastos con signo positivo y resta. Aquí se comprueba que resta igual en todas las pantallas. */
 const cat = (id: string, kind: Kind, budgetMonthly?: number): Category => ({
@@ -191,5 +194,57 @@ describe('lo devuelto resta', () => {
     expect(turnPhrase('transfer', [sale], money)).toBe('Dejan de contar como gasto o ingreso.')
     expect(turnPhrase('expense', [entra, sale], money)).toBeUndefined()
     expect(turnPhrase('income', [], money)).toBeUndefined()
+  })
+})
+
+describe('lo que se aparta', () => {
+  it('es lo mismo en todas las pantallas: un traspaso que solo cambia de sitio no suma en ninguna', () => {
+    const tcats = [...cats, cat('aho', 'transfer'), cat('tras', 'transfer')]
+    const t = (date: string, amount: number, categoryId: string, p: Partial<Movement> = {}): Movement => ({
+      ...mv(date, 1, 'nomina', 'Zurba traspaso'),
+      ...{ amount, categoryId, kind: 'transfer' as const },
+      ...p,
+    })
+    const [banco, hucha] = [{ accountId: 'banco' }, { accountId: 'hucha' }]
+    const all = fromPocket(
+      [
+        mv('2026-05-02', 1500, 'nomina'),
+        t('2026-05-03', -300, 'aho', { ...banco, peerAccountId: 'hucha' }),
+        t('2026-05-20', 50, 'aho', { ...banco, peerAccountId: 'hucha' }),
+        t('2026-05-04', -200, 'tras', { ...banco, peerAccountId: 'monzo' }),
+        // Apuntado en la hucha: de una cuenta que no está aquí, a Monzo, y lo que ya trajo el banco.
+        t('2026-05-21', 40, 'aho', hucha),
+        t('2026-05-22', -15, 'aho', { ...hucha, peerAccountId: 'monzo' }),
+        t('2026-05-23', -25, 'aho', banco),
+        t('2026-05-24', 25, 'aho', hucha),
+        // Y lo que trae cada banco de un traspaso entre los dos.
+        t('2026-05-25', -70, 'tras', banco),
+        t('2026-05-26', 70, 'tras', { accountId: 'otro' }),
+      ],
+      { own: 'tras', refunds: [], saving: ['hucha'] },
+    )
+    const SAVED = 300 - 50 + 40 - 15 + 25
+    const { docs } = buildReports(['summary', 'monthly', 'categories'], {
+      ...{ movements: all, categories: tcats, accounts: [], goals: [], decisions: [], scenarios: [], settings: DEFAULT_SETTINGS },
+      ...{ period: { preset: 'all' }, periodLabel: 'Todo', categoryIds: [], kinds: ['expense', 'income', 'transfer'], today: MONTH.to },
+    })
+    const table = (id: string, title: string) => {
+      const s = docs.find((d) => d.id === id)!.sections.find((x) => x.kind === 'table' && x.title.startsWith(title))!
+      return s.kind === 'table' ? s.total! : []
+    }
+    const goal = { id: 'g', name: 'Viaje', target: 1000, startDate: '2026-01-01', linkedCategoryIds: ['aho', 'tras'], contributions: [] }
+    const flow = moneyFlow(all, tcats, { expenseColor: '#e00', leftoverColor: '#0e0', deficitColor: '#f80' })
+    const saved: Record<string, number> = {
+      Movimientos: -totals(all).transfer,
+      Balanza: balanceBetween(all, tcats, MONTH.from, MONTH.to).saved,
+      Río: flow.nodes.filter((x) => x.kind === 'transfer').reduce((a, x) => a + x.value, 0),
+      'Inicio, últimos meses': -monthlyTotals(all)[0].transfer,
+      Laboratorio: baselineFrom(all, tcats, MONTH.to).setAside,
+      Objetivos: goalEntries(goal as unknown as Goal, all, MONTH.to).reduce((a, e) => a + e.amount, 0),
+      'Cuánto puedes gastar': dailyAllowance(all, [], MONTH.to)!.setAside,
+      'Informe mes a mes': table('monthly', 'Mes a mes')[4] as number,
+      'Informe por categoría': table('categories', 'Transferencias')[1] as number,
+    }
+    for (const [where, v] of Object.entries(saved)) expect(v, where).toBeCloseTo(SAVED)
   })
 })

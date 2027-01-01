@@ -55,14 +55,17 @@ interface UIState {
   importOpen: boolean
   /** null = cerrado; '' = nuevo; id = editar. */
   editing: string | null
-  /** Fecha con la que abrir un movimiento nuevo (p. ej. desde un día del calendario). */
-  draftDate: string | null
+  /** Con qué empezar un movimiento nuevo: la fecha de un día del calendario, la cuenta que se está mirando. */
+  draft: { date?: string; accountId?: string }
+  /** El movimiento cuya ficha está abierta. */
+  viewing: string | null
   toasts: Toast[]
   navigate: (r: Route) => void
   setFilters: (patch: Partial<Filters>) => void
   resetFilters: () => void
   openImport: (open: boolean) => void
-  editMovement: (id: string | null, opts?: { date?: string }) => void
+  editMovement: (id: string | null, draft?: UIState['draft']) => void
+  openMovement: (id: string | null) => void
   toast: (text: string, tone?: Toast['tone'], action?: Toast['action']) => void
   dismissToast: (id: number) => void
   /** Movimiento que se enseña en su sitio de la lista, desde dónde se vino y los filtros que había. */
@@ -84,17 +87,19 @@ export const useUI = create<UIState>((set, get) => ({
   filters: DEFAULT_FILTERS,
   importOpen: false,
   editing: null,
-  draftDate: null,
+  draft: {},
+  viewing: null,
   toasts: [],
   navigate: (route) => {
     if (location.hash !== `#/${route}`) location.hash = `/${route}`
-    set((s) => ({ route, ...(route === 'movimientos' ? {} : unfocus(s)) }))
+    set((s) => ({ route, viewing: null, ...(route === 'movimientos' ? {} : unfocus(s)) }))
   },
   setFilters: (patch) => set({ filters: { ...get().filters, ...patch } }),
   // Con todo el periodo: volver al mes en curso dejaría la pantalla igual de vacía si este mes no hay nada.
   resetFilters: () => set({ filters: { ...DEFAULT_FILTERS, period: { preset: 'all' } } }),
   openImport: (importOpen) => set({ importOpen }),
-  editMovement: (editing, opts) => set({ editing, draftDate: opts?.date ?? null }),
+  editMovement: (editing, draft = {}) => set({ editing, draft }),
+  openMovement: (viewing) => set({ viewing }),
   toast: (text, tone = 'ok', action) => {
     const id = ++toastSeq
     set({ toasts: [...get().toasts, { id, text, tone, action }] })

@@ -1,3 +1,4 @@
+import { outflow } from './accounts'
 import { addMonths, monthRange } from './series'
 import type { Goal, ISODate, Movement } from './types'
 
@@ -55,8 +56,8 @@ export function goalEntries(goal: Goal, movements: Movement[], asOf: ISODate): G
   if (goal.initial) out.push({ date: goal.startDate, amount: goal.initial, source: 'initial', label: 'Ahorro inicial' })
   for (const m of movements) {
     if (!linked.has(m.categoryId) || m.date < goal.startDate || m.date > asOf) continue
-    // Transferencia negativa = dinero apartado: suma al objetivo. Positiva = se saca: resta.
-    out.push({ date: m.date, amount: -m.amount, source: 'transfer', label: m.concept })
+    // Lo que se aparta suma al objetivo; lo que se saca, resta.
+    if (!m.still) out.push({ date: m.date, amount: outflow(m), source: 'transfer', label: m.concept })
   }
   for (const c of goal.contributions) if (c.date <= asOf) out.push({ date: c.date, amount: c.amount, source: 'manual', label: c.note || 'Aportación' })
   return out.sort((a, b) => a.date.localeCompare(b.date))

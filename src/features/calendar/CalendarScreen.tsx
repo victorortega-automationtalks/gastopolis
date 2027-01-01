@@ -243,7 +243,8 @@ const tiny = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1).replace('.', '
 function DayView({ iso, movements, onClose, onMove }: { iso: string; movements: Movement[]; onClose: () => void; onMove: (n: number) => void }) {
   const catMap = useCategoryMap()
   const editMovement = useUI((s) => s.editMovement)
-  const formOpen = useUI((s) => s.editing !== null)
+  const openMovement = useUI((s) => s.openMovement)
+  const formOpen = useUI((s) => s.editing !== null || s.viewing !== null)
   const items = useMemo(() => movements.filter((m) => shownDate(m) === iso).sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)), [movements, iso])
   const spent = items.filter((m) => m.kind === 'expense').reduce((a, m) => a - m.amount, 0)
   const earned = items.filter((m) => m.kind === 'income').reduce((a, m) => a + m.amount, 0)
@@ -309,7 +310,7 @@ function DayView({ iso, movements, onClose, onMove }: { iso: string; movements: 
           <ul className="divide-y divide-line">
             {items.map((m) => (
               <li key={m.id}>
-                <button onClick={() => editMovement(m.id)} className="flex w-full items-center gap-3 py-2.5 text-left text-sm hover:bg-surface-2/60">
+                <button onClick={() => openMovement(m.id)} className="flex w-full items-center gap-3 py-2.5 text-left text-sm hover:bg-surface-2/60">
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-ink">{m.concept}</span>
                     <span className="mt-0.5 block">

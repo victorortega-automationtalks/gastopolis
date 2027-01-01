@@ -5,6 +5,7 @@ import { DEFAULT_REDIRECT, listBanks } from '../../bank/run'
 import { useBankSecret } from '../../data/hooks'
 import { saveBankSecret } from '../../data/repo'
 import { errorMessage } from '../../lib/errors'
+import { copyText } from '../../platform'
 import { useUI } from '../../store/ui'
 import { Button, Field, Modal } from '../../ui/components/primitives'
 import { CONTROL_PANEL, LinkButton } from './PanelGuide'
@@ -38,7 +39,7 @@ function CopyLine({ value }: { value: string }) {
       <code className="num min-w-0 flex-1 truncate text-xs text-ink">{value}</code>
       <button
         onClick={() => {
-          void navigator.clipboard?.writeText(value)
+          void copyText(value)
           setDone(true)
           setTimeout(() => setDone(false), 1500)
         }}
@@ -214,7 +215,7 @@ export function BankSetup({ open, onClose, onReady }: { open: boolean; onClose: 
           </p>
           <p>
             Ojo: enlazar en el panel solo <b className="text-ink">activa</b> la aplicación. Después, en Gastópolis, pulsa{' '}
-            <b className="text-ink">Conectar un banco</b> y vuelve a entrar en ese mismo banco: así la app recibe su propio permiso de lectura.
+            <b className="text-ink">Conectar banco</b> y vuelve a entrar en ese mismo banco: así la app recibe su propio permiso de lectura.
           </p>
           <p className="text-xs">Revolut suele estar como banco de Lituania (Revolut Bank UAB). B100 es de ABANCA: si no aparece aparte, entra por ABANCA.</p>
           <LinkButton href={CONTROL_PANEL}>Abrir el panel de control</LinkButton>

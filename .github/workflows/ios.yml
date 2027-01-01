@@ -1,0 +1,69 @@
+name: iPhone
+
+# La app de iPhone solo se puede compilar en un Mac. Aquí se compila el .ipa sin firmar (queda como artefacto) y, en
+# los PR que la tocan, se prueba en un iPhone simulado.
+on:
+  pull_request:
+    paths: ['ios/**', 'src/platform/**', 'index.html', 'vite.config.ts', '.github/workflows/ios.yml']
+  push:
+    branches: [main]
+  workflow_call: # desde release.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: ios/build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-ipa
+          path: ios/build/*.ipa
+
+  simulador:
+    if: github.event_name != 'push'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Compilar
+        run: xcodebuild build-for-testing -project ios/Gastopolis.xcodeproj -scheme Gastopolis -destination "generic/platform=iOS Simulator" -derivedDataPath ios/build/derived -quiet
+      # Después de compilar y no a la vez: mientras arranca, no deja procesador para nada más.
+      - name: Encender un iPhone en español
+        run: |
+          id=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name == "iPhone 17")] | last.udid')
+          xcrun simctl bootstatus $id -b
+          xcrun simctl spawn $id defaults write "Apple Global Domain" AppleLanguages -array es-ES
+          xcrun simctl spawn $id defaults write "Apple Global Domain" AppleLocale -string es_ES
+          xcrun simctl shutdown $id
+          xcrun simctl bootstatus $id -b
+          echo "IPHONE=$id" >> "$GITHUB_ENV"
+      - name: Probar la app
+        run: |
+          xcodebuild test-without-building -project ios/Gastopolis.xcodeproj -scheme Gastopolis -destination "id=$IPHONE" \
+            -derivedDataPath ios/build/derived -resultBundlePath ios/build/pruebas.xcresult
+      - name: Sacar las capturas
+        if: ${{ !cancelled() }}
+        run: xcrun xcresulttool export attachments --path ios/build/pruebas.xcresult --output-path ios/build/capturas
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: iphone-capturas
+          path: ios/build/capturas

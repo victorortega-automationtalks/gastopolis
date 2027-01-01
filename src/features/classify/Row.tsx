@@ -5,6 +5,7 @@ import { withAlpha } from '../../lib/color'
 import { kindsFor, type CategoryOption, type ClassifyRow } from '../../model/classify'
 import { displayName } from '../../model/concept'
 import { fmtDate } from '../../model/format'
+import { shopType } from '../../model/mcc'
 import type { Category } from '../../model/types'
 import { Button, Money } from '../../ui/components/primitives'
 import { CategoryIcon } from '../../ui/icons'
@@ -109,8 +110,7 @@ export const Row = memo(function Row({
                 {name}
               </span>
               <span className="block truncate text-xs text-ink-muted">
-                {n > 1 ? `${n} movimientos` : fmtDate(r.to)}
-                {from && ` · ${from}`}
+                {[n > 1 ? `${n} movimientos` : fmtDate(r.to), shopType(r.codes.mcc), from].filter(Boolean).join(' · ')}
               </span>
             </span>
             <Money value={r.total} kind={r.kind} className="shrink-0 text-sm" />

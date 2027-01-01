@@ -16,7 +16,10 @@ Aplicación de finanzas personales, local-first, que convierte una hoja de gasto
 
 ```ts
 Movement { id, date, amount /* con signo */, kind: 'expense'|'income'|'transfer', concept, conceptKey,
-           categoryId, merchantId?, tags[], notes?, source: 'import'|'manual'|'sample', importBatchId?, createdAt }
+           categoryId, merchantId?, tags[], notes?, source: 'import'|'manual'|'sample'|'bank', importBatchId?, createdAt,
+           accountId?, peerAccountId? /* la otra cuenta de un traspaso */, details? /* lo que dice el banco */, auto? /* interés o comisión */ }
+Account  { id, name, kind: 'cash'|'bank'|'other' /* virtual */, color, icon?, order, opening?, balanceAt?, bank?,
+           saving?, match? /* IBAN y textos que la reconocen */, interest?, fee? }
 Category { id, name, kind, parentId, color, icon, budgetMonthly?, order }
 Merchant { id, name, aliases[] }
 Rule     { id, name, matchType: 'contains'|'equals'|'regex', pattern, set: { categoryId?, merchantId? }, priority, enabled }
@@ -111,14 +114,17 @@ Tabla virtualizada con orden, filtros globales (periodo, tipo, búsqueda), selec
 
 ## Distribución: Windows e iPhone, 100 % privada
 
-Decisión: **ejecutable en Windows** y **web app instalada en el iPhone**. Sin Android. Ninguna de las dos habla con un servidor: los datos nunca salen del dispositivo salvo en una copia que exporte el usuario.
+Decisión: **ejecutable en Windows** y **app nativa en el iPhone**, cada una con su instalable. Sin Android. Ninguna de las dos habla con un servidor: los datos nunca salen del dispositivo salvo en una copia que exporte el usuario.
 
 - **Windows — Tauri 2** (`src-tauri/`): instalador NSIS por usuario de ~2,3 MB que usa el WebView2 del sistema. Sin plugins de red ni actualizador; navegación bloqueada fuera de la app; «Guardar como» con un comando Rust propio (`save_text_file`), sin dar permisos de archivos a la web. Datos en `%LOCALAPPDATA%\es.gastopolis.app`; desinstalar no los borra salvo que se marque. Instalador sin firmar: SmartScreen avisa la primera vez.
-- **iPhone — web app** (`vite-plugin-pwa`): todo precacheado (3D incluido), funciona sin conexión desde la primera visita, se instala desde Safari en la pantalla de inicio. Instalada, iOS no aplica el borrado de 7 días a sus datos. El service worker solo se registra en el navegador (`platform/pwa.ts`). Necesita un alojamiento estático con HTTPS para instalarse y actualizarse; el alojamiento solo sirve el código, nunca ve datos.
+- **iPhone — app propia en Swift** (`ios/`, v0.28; antes era una web app): un `WKWebView` a pantalla completa con el mismo build dentro del paquete. `BundledSite` lo sirve en `gastopolis://localhost`, que es el origen al que iOS ata los datos: **no se cambia nunca**, ni el esquema ni el host, o la app arrancaría vacía. No navega fuera; lo que se guarda sale por la hoja de compartir (`FileSharing`); la barra de estado sigue al tema de la app, y si iOS cierra el proceso de la web en segundo plano, se recarga sola. Sin dependencias, 1,4 MB. Desde iOS 16.4: antes no cargan las escenas 3D (three.js) ni se comprimen los PDF.
+  - **Instalarla:** Apple exige que toda app vaya firmada. El `.ipa` sale sin firmar y cada uno lo firma al instalarlo: gratis con su Apple ID (Sideloadly, AltStore; caduca a los 7 días y se renueva desde el PC) o con una cuenta de desarrollador (99 USD al año; un año, o TestFlight). Los datos siguen si se reinstala encima con el mismo Apple ID.
+  - Solo se compila en un Mac: lo hace el workflow `ios.yml` en GitHub, que además la prueba en un iPhone simulado.
+- **Web instalable** (`vite-plugin-pwa`): sigue funcionando en cualquier alojamiento estático, pero no es la forma de usarla en el iPhone. El service worker solo se registra en el navegador (`platform/pwa.ts`).
 - **Mismo build para todo:** `base: './'` y rutas por hash. `src/platform` decide lo que cambia por plataforma (guardar archivos, almacenamiento persistente).
 - **CSP estricta** en el build y en Tauri: solo `'self'` (más el canal `ipc:` de Tauri). Ningún `connect-src` externo.
 - **Copias cifradas** (AES-GCM 256, PBKDF2-SHA256 600k) para mover datos entre PC y móvil o guardarlos fuera; aviso en el Inicio si hace más de un mes de la última.
-- **CI:** `ci.yml` (tipos, tests, lint, formato, build, clippy) en cada PR; `release.yml` con una etiqueta `v*` compila el instalador en `windows-latest` y la web app, y crea un borrador de release.
+- **CI:** `ci.yml` (tipos, tests, lint, formato, build, clippy) en cada PR; `ios.yml` (en un Mac) compila el `.ipa` y, en los PR que tocan la app de iPhone, recorre la app en el simulador; `release.yml` con una etiqueta `v*` compila el instalador en `windows-latest` y el `.ipa`, y crea un borrador de release.
 
 ## Fases
 
@@ -155,7 +161,21 @@ Decisión: **ejecutable en Windows** y **web app instalada en el iPhone**. Sin A
 
 - **Nómina inteligente:** se detectan los ingresos mensuales regulares (una vez al mes, la mayoría de los meses, siempre por las mismas fechas ±4 días) y cada cobro cuenta para el mes cuya fecha esperada tiene más cerca: la nómina del 28 paga el mes siguiente; si un mes llega el 1, ese mes. La paga extra llega aparte (entre el 5 y el 20) y se queda en su mes: solo pasa al siguiente lo que llega a partir del 21. La fecha real se ve siempre; se puede desactivar en Ajustes.
 - **Cuentas:** efectivo, otras manuales y bancarias. Filtro por cuenta, cuenta en el alta, saldo de cada una y total, en el Inicio y en Cuentas (v0.21); nombre, icono, color y saldo se cambian con el lápiz de cada tarjeta.
-- **Bancos por PSD2 con Enable Banking** (modo restringido, gratis para tus cuentas), solo en Windows: Rust firma el token RS256 con la clave del usuario y llama solo a `api.enablebanking.com`; la vuelta del banco se recoge en una ventana de la app: se entra en el banco dentro de ella y, cuando redirige a la dirección de vuelta (https, con dominio: el panel de Enable Banking no admite localhost; por defecto `https://gastopolis.invalid/callback`), se intercepta antes de cargarla. Alternativa: abrirlo en el navegador y pegar la dirección. El iPhone recibe los datos con la copia (el navegador no puede llamar a la API sin un servidor intermedio, que no queremos).
+- **Bancos por PSD2 con Enable Banking** (modo restringido, gratis para tus cuentas), solo en Windows: Rust firma el token RS256 con la clave del usuario y llama solo a `api.enablebanking.com`; la vuelta del banco se recoge en una ventana de la app: se entra en el banco dentro de ella y, cuando redirige a la dirección de vuelta (https, con dominio: el panel de Enable Banking no admite localhost; por defecto `https://gastopolis.invalid/callback`), se intercepta antes de cargarla. Alternativa: abrirlo en el navegador y pegar la dirección. El iPhone recibe los datos con la copia.
 - **Sincronización incremental:** la primera vez, hasta dos años (lo que dé el banco); después, solo desde 7 días antes de lo ya traído. Al abrir la app y cada 6/12/24 h (PSD2 permite 4 lecturas al día sin el usuario). Los pendientes no entran hasta asentarse. Sin duplicados (id del banco o huella estable) y enlazando lo apuntado a mano o importado. Traspasos entre cuentas propias detectados. Categorías por reglas y por historial (también si el banco escribe el comercio de otra forma).
 - **Permiso del banco:** hasta 180 días; aviso en el Inicio y en Cuentas una semana antes y al caducar; renovar reconoce las cuentas (huella estable o IBAN) y conserva lo traído.
 - **Tutorial** en la app para crear la cuenta y la aplicación de Enable Banking, enlazar los bancos y cargar la credencial.
+
+9. **Cuentas virtuales y ficha completa de cada movimiento (v0.29).** ✅
+
+### Notas de la fase 9
+
+- **Cuentas virtuales:** las que no se pueden conectar (Monzo; B100, si no se entra por ABANCA). Se dice cuánto hay una vez y desde ahí el saldo cambia solo: con lo que le mandas desde tus bancos, lo que vuelve, lo que apuntas en ella, sus intereses y su comisión. Suman en «Tienes en total» como cualquier otra.
+- **Crearla sin escribir nada:** Cuentas ya sabía cuánto dinero había salido a cuentas que no están aquí; ahora lo junta por destino (IBAN o texto) y pulsar uno crea la cuenta con su nombre y sus traspasos puestos. También desde la ficha de un traspaso («Va a… ＋ Añadir esa cuenta») o a mano.
+- **Un traspaso, un movimiento:** «Banco → Hucha» es el que trae el banco, con la otra cuenta al lado, y se ve en las dos. Se evita así inventar un movimiento espejo que habría que mantener igual al cambiar, borrar o deshacer. Si el otro lado ya estaba apuntado allí, se guarda cuál es y ninguno se cuenta dos veces.
+- **Dinero disponible:** las cifras de ahorro se miran desde el dinero del día a día. Lo que va a una cuenta «para ahorrar» se aparta; entre dos que no lo son, o entre dos huchas, solo cambia de sitio.
+- **Cómo se reconocen:** por el IBAN del otro lado, si el banco lo manda, que no engaña; si no, por un texto del concepto, y solo lo que ya era un traspaso sin otro lado o no tiene categoría. Los de antes de la 0.29 no guardaron el IBAN: se reconocen por lo que ponen los de ahora, si va siempre a la misma cuenta. Siempre se puede deshacer y lo que se dice a mano manda.
+- **Intereses:** el tipo anual repartido por días sobre lo que hubo cada uno, como lo calcula un banco, menos la retención (19 % por defecto). Mensual, trimestral o anual, en el día que toque. Cada abono es un ingreso de verdad: se ve, se corrige y se borra. Mientras se escribe se dice cuánto entrará la próxima vez y en un año. Fuera, por ahora: tramos, topes y otras monedas.
+- **Ficha del movimiento:** todo lo que Enable Banking da y sirve. Quién cobra o paga y desde qué cuenta y banco, dónde, qué vende el comercio (MCC), con qué tarjeta, cómo se pagó, cuándo se hizo de verdad, lo que costó en su moneda y el cambio, el saldo que quedó, la nota escrita en la app del banco, la referencia, el mandato y el texto original. De cada cuenta: titular, producto, límite, otros IBAN, lo contabilizado y los pagos pendientes de asentar.
+- **Para qué sirven esos datos:** reconocer tus cuentas por su IBAN, proponer categoría por el tipo de comercio, dar al casero o a un recibo siempre la misma aunque cada mes ponga otra cosa, ver de golpe todos los de una cuenta o un sitio, filtrar por forma de pago y tarjeta, y buscar por cualquiera de ellos.
+- **Lo que ya estaba:** hasta la 0.28 solo se guardaba el concepto. La primera sincronización vuelve a leer los últimos tres meses (lo que deja un banco sin pedir permiso otra vez) y completa sus datos sin tocar categorías, notas ni importes, y sin devolver lo borrado.

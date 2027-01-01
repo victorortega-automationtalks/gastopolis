@@ -71,6 +71,19 @@ describe('cuánto puedes gastar al día', () => {
     expect(a.setAside).toBe(0)
   })
 
+  it('mandar dinero a una cuenta virtual del día a día no es apartarlo; a una de ahorro, sí', () => {
+    const sent = mov('2026-10-02', -400, 't', 'a', 'transfer')
+    const ms = [mov('2026-10-01', 1000), sent]
+    expect(dailyAllowance(ms, [], '2026-10-11')).toMatchObject({ setAside: 400, free: 600 })
+    expect(dailyAllowance([ms[0], { ...sent, still: 'monzo' }], [], '2026-10-11')).toMatchObject({ setAside: 0, free: 1000 })
+  })
+
+  it('los intereses que calcula la app se quedan en su cuenta: ni son para gastar ni bastan para dar una cifra', () => {
+    const interest: Movement = { ...mov('2026-10-01', 7), accountId: 'hucha', auto: { type: 'interest', from: '2026-09-01' } }
+    expect(dailyAllowance([mov('2026-10-01', 1000), interest], [], '2026-10-11')).toMatchObject({ income: 1000, free: 1000 })
+    expect(dailyAllowance([interest], [], '2026-10-11')).toBeNull()
+  })
+
   it('sin margen no da una cifra diaria, y sin ingresos no dice nada', () => {
     expect(allowance([mov('2026-10-01', 100), mov('2026-10-02', -250)], '2026-10-11')).toMatchObject({ free: -150, perDay: 0 })
     expect(allowance([mov('2026-10-02', -250)], '2026-10-11')).toBeNull()

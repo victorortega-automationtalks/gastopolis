@@ -29,7 +29,7 @@ export function CityScreen() {
   const settings = useSettings()
   const filters = useUI((s) => s.filters)
   const resetFilters = useUI((s) => s.resetFilters)
-  const editMovement = useUI((s) => s.editMovement)
+  const openMovement = useUI((s) => s.openMovement)
   const modalOpen = useUI((s) => s.editing !== null || s.importOpen)
   const city = useCity()
   const quality = useQuality()
@@ -72,7 +72,7 @@ export function CityScreen() {
   const enter = useCallback(
     (node: CityNode) => {
       if (!node.children?.length) {
-        if (node.movement) editMovement(node.movement.id)
+        if (node.movement) openMovement(node.movement.id)
         return
       }
       // Donde ha vuelto más de lo que salió no hay edificios: su detalle, en el panel.
@@ -82,7 +82,7 @@ export function CityScreen() {
       for (let n: CityNode | null = node; n && n.id !== view.id; n = findParent(view, n.id)) chain.unshift(n.id)
       city.setPath([...trail.slice(1).map((n) => n.id), ...chain])
     },
-    [city, trail, view, editMovement],
+    [city, trail, view, openMovement],
   )
   const up = useCallback(() => city.setPath(trail.slice(1, -1).map((n) => n.id)), [city, trail])
 
@@ -188,7 +188,7 @@ export function CityScreen() {
           </div>
         ) : (
           <div className="min-h-0 flex-1 pb-16 md:pb-0">
-            <DirStatView root={root} view={view} onZoom={enter} onOpenMovement={editMovement} />
+            <DirStatView root={root} view={view} onZoom={enter} onOpenMovement={openMovement} />
           </div>
         )}
       </div>
@@ -196,10 +196,10 @@ export function CityScreen() {
 
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div className="over-scene relative min-h-0 flex-1 overflow-hidden">
         {!empty && (
           // En móvil el lienzo acaba encima de la hoja inferior plegada (y de la barra de navegación).
-          <div className="absolute inset-x-0 top-0 bottom-[8.5rem] md:bottom-[4.5rem] lg:bottom-0">
+          <div className="absolute inset-x-0 top-0 bottom-[calc(var(--bar)+4.5rem)] md:bottom-[4.5rem] lg:bottom-0">
             <Suspense fallback={<SceneLoading />}>
               <CityCanvas
                 layout={layout}
@@ -253,7 +253,7 @@ export function CityScreen() {
         )}
 
         {!empty && evolving && (
-          <div className="absolute inset-x-3 bottom-[9.5rem] z-10 md:bottom-[5.5rem] lg:bottom-4 lg:left-1/2 lg:w-[36rem] lg:-translate-x-1/2">
+          <div className="absolute inset-x-3 bottom-[calc(var(--bar)+5.5rem)] z-10 md:bottom-[5.5rem] lg:bottom-4 lg:left-1/2 lg:w-[36rem] lg:-translate-x-1/2">
             <TimePlayer
               frames={tl.frames}
               index={tl.index}
@@ -287,7 +287,7 @@ export function CityScreen() {
         <aside
           className={clsx(
             'z-10 flex flex-col border-line bg-surface-solid lg:w-96 lg:border-t-0 lg:border-l lg:bg-surface lg:backdrop-blur-xl',
-            'absolute inset-x-0 bottom-16 rounded-t-2xl border-t md:bottom-0 lg:static lg:max-h-none lg:rounded-none',
+            'absolute inset-x-0 bottom-(--bar) rounded-t-2xl border-t md:bottom-0 lg:static lg:max-h-none lg:rounded-none',
             sheet && 'max-h-[70%]',
           )}
         >

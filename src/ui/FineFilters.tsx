@@ -1,9 +1,10 @@
 import clsx from 'clsx'
-import { ChevronDown, X } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
-import { useCategoryMap } from '../data/hooks'
+import { ChevronDown, CreditCard, X } from 'lucide-react'
+import { useMemo, useState, type ReactNode } from 'react'
+import { useCategoryMap, useMovements } from '../data/hooks'
 import { CategorySelect } from '../features/categories/CategorySelect'
-import { fineCount, MONTH_SHORT, REPEAT_LABEL, WEEKDAY_SHORT, type FineFilters, type Repeat } from '../model/fineFilter'
+import { PAY_WAYS } from '../model/facts'
+import { fineCount, MONTH_SHORT, payOptions, REPEAT_LABEL, WEEKDAY_SHORT, type FineFilters, type Repeat } from '../model/fineFilter'
 import { useUI } from '../store/ui'
 import { Field, Segmented } from './components/primitives'
 
@@ -157,10 +158,35 @@ export function CategoryFilter() {
   )
 }
 
-/** Lo que se usa de tarde en tarde, plegado: cuándo, cuánto se repite y la nota. */
+/** Cómo se pagó y con qué tarjeta. Solo lo que hay en tus movimientos. */
+function PayFilter() {
+  const [fine, set] = useFine()
+  const { movements } = useMovements()
+  const { ways, cards } = useMemo(() => payOptions(movements), [movements])
+  if (!ways.length) return null
+  return (
+    <Field group label="Forma de pago" className="sm:col-span-2">
+      <div className="flex flex-wrap gap-2">
+        {ways.map((w) => (
+          <FilterChip key={w} on={!!fine.ways?.includes(w)} onClick={() => set({ ways: flip(fine.ways, w) })}>
+            {PAY_WAYS[w]}
+          </FilterChip>
+        ))}
+        {cards.map((c) => (
+          <FilterChip key={c} on={!!fine.cards?.includes(c)} onClick={() => set({ cards: flip(fine.cards, c) })} label={`Tarjeta acabada en ${c}`}>
+            <CreditCard size={13} /> •••• {c}
+          </FilterChip>
+        ))}
+      </div>
+    </Field>
+  )
+}
+
+/** Lo que se usa de tarde en tarde, plegado: cómo se pagó, cuándo, cuánto se repite y la nota. */
 export function MoreFilters() {
   const [fine, set] = useFine()
-  const n = fineCount({ weekdays: fine.weekdays, dayFrom: fine.dayFrom, dayTo: fine.dayTo, months: fine.months, repeat: fine.repeat, note: fine.note })
+  const { weekdays, dayFrom, dayTo, months, repeat, note, ways, cards } = fine
+  const n = fineCount({ weekdays, dayFrom, dayTo, months, repeat, note, ways, cards })
   const [open, setOpen] = useState(n > 0)
   const day = (key: 'dayFrom' | 'dayTo', label: string) => (
     <input
@@ -176,11 +202,12 @@ export function MoreFilters() {
     <div className="border-t border-line pt-3 sm:col-span-2">
       <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-1.5 py-1 text-sm font-medium text-ink-muted hover:text-ink">
         <ChevronDown size={15} className={clsx('transition', open && 'rotate-180')} />
-        Más filtros: días, repetidos, notas
+        Más filtros: cómo se pagó, días, repetidos
         {n > 0 && <span className="num rounded-full bg-cta-1 px-1.5 text-[11px] leading-5 font-semibold text-white">{n}</span>}
       </button>
       {open && (
         <div className="mt-3 grid gap-x-6 gap-y-5 sm:grid-cols-2">
+          <PayFilter />
           <Field group label="Se repite" className="sm:col-span-2">
             <div className="flex flex-wrap gap-2">
               {(Object.keys(REPEAT_LABEL) as Repeat[]).map((r) => (

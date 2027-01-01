@@ -88,9 +88,9 @@ export function RidgeScreen() {
 
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div className="over-scene relative min-h-0 flex-1 overflow-hidden">
         {!empty && (
-          <div className="absolute inset-x-0 top-0 bottom-[8.5rem] md:bottom-[4.5rem] lg:bottom-0">
+          <div className="absolute inset-x-0 top-0 bottom-[calc(var(--bar)+4.5rem)] md:bottom-[4.5rem] lg:bottom-0">
             <Suspense fallback={<div className="flex h-full items-center justify-center text-ink-muted">Cargando…</div>}>
               <RidgeCanvas
                 layout={layout}
@@ -174,7 +174,7 @@ export function RidgeScreen() {
             <Button onClick={resetFilters}>Quitar filtros</Button>
           </div>
         ) : evolving ? (
-          <div className="absolute inset-x-3 bottom-[9.5rem] z-10 md:bottom-[5.5rem] lg:bottom-4 lg:left-1/2 lg:w-[36rem] lg:-translate-x-1/2">
+          <div className="absolute inset-x-3 bottom-[calc(var(--bar)+5.5rem)] z-10 md:bottom-[5.5rem] lg:bottom-4 lg:left-1/2 lg:w-[36rem] lg:-translate-x-1/2">
             <TimePlayer
               frames={tl.frames}
               index={tl.index}
@@ -198,7 +198,7 @@ export function RidgeScreen() {
       </div>
 
       {!empty && (
-        <aside className="absolute inset-x-0 bottom-16 z-10 max-h-[4.5rem] overflow-y-auto border-t border-line bg-surface-solid md:bottom-0 lg:static lg:max-h-none lg:w-96 lg:border-t-0 lg:border-l lg:bg-surface lg:backdrop-blur-xl">
+        <aside className="absolute inset-x-0 bottom-(--bar) z-10 max-h-[4.5rem] overflow-y-auto border-t border-line bg-surface-solid md:bottom-0 lg:static lg:max-h-none lg:w-96 lg:border-t-0 lg:border-l lg:bg-surface lg:backdrop-blur-xl">
           <div className="space-y-1 p-3">
             <h3 className="px-1 pb-1 text-xs font-medium text-ink-muted">
               {layout.rows.length} crestas · {layout.frames.length} {layout.bucket === 'day' ? 'días' : layout.bucket === 'week' ? 'semanas' : 'meses'}

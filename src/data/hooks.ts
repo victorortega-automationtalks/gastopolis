@@ -7,6 +7,7 @@ import { bookMovements } from '../model/payday'
 import { today } from '../model/period'
 import { keptIn } from '../model/review'
 import { isPending } from '../model/classify'
+import { fromPocket, type Pocket } from '../model/transfers'
 import type { Account, Category, ClassifiedEntry, Goal, LeakDecision, Movement, Rule, Scenario, Settings } from '../model/types'
 import { useUI } from '../store/ui'
 import { queries } from './queries'
@@ -19,18 +20,19 @@ const EMPTY_G: Goal[] = []
 const EMPTY_D: LeakDecision[] = []
 
 /**
- * Movimientos: una sola suscripción para toda la app, que se abre con el primer uso y se queda. Antes cada componente
- * abría la suya y cada cambio de pantalla volvía a leer toda la tabla.
+ * Una consulta con una sola suscripción para toda la app, que se abre con el primer uso y se queda. `same`: cuándo lo que llega
+ * es lo mismo que había (no se vuelve a calcular nada).
  */
-const movementsStore = (() => {
-  let value: Movement[] | undefined
+function shared<T>(query: () => Promise<T>, same: (a: T, b: T) => boolean = () => false) {
+  let value: T | undefined
   let started = false
   const listeners = new Set<() => void>()
   const start = () => {
     if (started) return
     started = true
-    liveQuery(queries.movementsByDateDesc).subscribe({
+    liveQuery(query).subscribe({
       next: (v) => {
+        if (value !== undefined && same(value, v)) return
         value = v
         listeners.forEach((l) => l())
       },
@@ -45,24 +47,31 @@ const movementsStore = (() => {
     },
     get: () => value,
   }
-})()
+}
+
+/** Antes cada componente abría su suscripción y cada cambio de pantalla volvía a leer toda la tabla. */
+const movementsStore = shared(queries.movementsByDateDesc)
+const pocketStore = shared(queries.pocket, (a, b) => JSON.stringify(a) === JSON.stringify(b))
 
 /** Movimientos contables, calculados una vez por cambio de datos para toda la app (no uno por componente). */
-let booked: { raw: Movement[]; on: boolean; out: Movement[] } | null = null
-function bookedOf(raw: Movement[], on: boolean): Movement[] {
-  if (!on) return raw
-  if (!booked || booked.raw !== raw || booked.on !== on) booked = { raw, on, out: bookMovements(raw) }
+let booked: { raw: Movement[]; on: boolean; pocket: Pocket; out: Movement[] } | null = null
+function bookedOf(raw: Movement[], on: boolean, pocket: Pocket): Movement[] {
+  if (!booked || booked.raw !== raw || booked.on !== on || booked.pocket !== pocket)
+    booked = { raw, on, pocket, out: fromPocket(on ? bookMovements(raw) : raw, pocket) }
   return booked.out
 }
 
 /**
  * Movimientos para analizar: con la nómina inteligente activada, los cobros que pagan el mes siguiente llevan ya la
- * fecha de ese mes (y la real en `realDate`). Para enseñar fechas, `shownDate(m)`; para editar, `useRawMovements`.
+ * fecha de ese mes (y la real en `realDate`), y los traspasos se ven desde tu dinero disponible (`fromPocket`). Para
+ * enseñar fechas, `shownDate(m)`; para editar, `natural(m)` o `useRawMovements`.
  */
 export function useMovements(): { movements: Movement[]; loading: boolean } {
   const ms = useSyncExternalStore(movementsStore.subscribe, movementsStore.get)
+  const pocket = useSyncExternalStore(pocketStore.subscribe, pocketStore.get)
   const { paydayShift } = useSettings()
-  return { movements: ms ? bookedOf(ms, paydayShift !== false) : EMPTY_M, loading: ms === undefined }
+  const ready = ms !== undefined && pocket !== undefined
+  return { movements: ready ? bookedOf(ms, paydayShift !== false, pocket) : EMPTY_M, loading: !ready }
 }
 
 /** Movimientos tal cual están guardados (fechas reales). */
@@ -102,9 +111,9 @@ export function useScenarios() {
 }
 
 const EMPTY_A: Account[] = []
-export function useAccounts(): Account[] {
-  return useLiveQuery(queries.accountsInOrder, []) ?? EMPTY_A
-}
+/** Las cuentas, o nada mientras cargan: para lo que se calcula una sola vez al entrar. */
+export const useLoadedAccounts = (): Account[] | undefined => useLiveQuery(queries.accountsInOrder, [])
+export const useAccounts = (): Account[] => useLoadedAccounts() ?? EMPTY_A
 
 const EMPTY_H: ClassifiedEntry[] = []
 /** Lo decidido en Clasificar, lo último primero. */

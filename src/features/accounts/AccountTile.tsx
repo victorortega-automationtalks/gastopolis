@@ -4,13 +4,11 @@ import type { CSSProperties } from 'react'
 import { consentState } from '../../bank/sync'
 import { useSettings } from '../../data/hooks'
 import { withAlpha } from '../../lib/color'
-import { accountCurrency, accountIcon, type AccountSummary } from '../../model/accounts'
+import { accountCurrency, accountIcon, accountLine, type AccountSummary } from '../../model/accounts'
 import { fmtMoney } from '../../model/format'
 import { KINDS, type Account } from '../../model/types'
 import { useUI } from '../../store/ui'
 import { CategoryIcon } from '../../ui/icons'
-
-const KIND_LABEL = { cash: 'Efectivo', bank: 'Banco', other: 'Cuenta a mano' } as const
 
 export function AccountIcon({ account: a, className, size = 18 }: { account: Pick<Account, 'icon' | 'kind' | 'color'>; className?: string; size?: number }) {
   return (
@@ -36,9 +34,10 @@ export function AccountTile({ account: a, summary: s, now, onEdit }: { account: 
       : consent?.state === 'expiring'
         ? `El permiso caduca en ${consent.daysLeft} ${consent.daysLeft === 1 ? 'día' : 'días'}`
         : a.bank?.lastError
-  const sub = a.bank ? [a.bank.aspsp.name, a.bank.ibanMasked].filter(Boolean).join(' · ') : KIND_LABEL[a.kind]
   const open = () => {
-    setFilters({ accountIds: [a.id], kinds: KINDS, origin: 'all', search: '', fine: undefined, categoryIds: [] })
+    // Si este mes no se ha movido (lo normal en una de ahorro), todo lo suyo: una lista vacía no dice nada.
+    const quiet = !s.in && !s.out
+    setFilters({ accountIds: [a.id], kinds: KINDS, origin: 'all', search: '', fine: undefined, categoryIds: [], ...(quiet && { period: { preset: 'all' } }) })
     navigate('movimientos')
   }
   return (
@@ -48,7 +47,7 @@ export function AccountTile({ account: a, summary: s, now, onEdit }: { account: 
           <AccountIcon account={a} className="h-9 w-9" />
           <span className="min-w-0">
             <span className="block truncate text-sm font-semibold">{a.name}</span>
-            <span className="block truncate text-xs text-ink-muted">{sub}</span>
+            <span className="block truncate text-xs text-ink-muted">{accountLine(a, locale)}</span>
           </span>
         </span>
         {s.balance !== null ? (
@@ -73,8 +72,8 @@ export function AccountTile({ account: a, summary: s, now, onEdit }: { account: 
       <button
         onClick={onEdit}
         className="absolute top-2 right-2 flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-2 hover:text-ink"
-        aria-label={`Personalizar ${a.name}`}
-        title="Nombre, icono, color…"
+        aria-label={`Ajustes de ${a.name}`}
+        title="Ajustes de la cuenta"
       >
         <Pencil size={15} />
       </button>

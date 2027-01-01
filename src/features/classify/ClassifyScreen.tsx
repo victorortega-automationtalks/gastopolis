@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import { ArrowRight, Check, ChevronDown, CircleCheck, History as HistoryIcon, Minus, Plus, Undo2, Wand2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useAccounts, useCategories, useClassified, useRawMovements } from '../../data/hooks'
+import { useCategories, useClassified, useLoadedAccounts, useRawMovements } from '../../data/hooks'
 import { queries } from '../../data/queries'
 import { classifyMany, classifyRefunds, reserveCategoryIds, undoClassified } from '../../data/repo'
 import { autoContext } from '../../model/autocat'
@@ -9,7 +9,7 @@ import { classifyRows, popularCategories, type CategoryOption, type ClassifyRow 
 import { displayName } from '../../model/concept'
 import { isoOf, today } from '../../model/period'
 import { REFUND_CATEGORY, refundPairs } from '../../model/refunds'
-import type { Category, ClassifiedEntry, Movement } from '../../model/types'
+import type { Account, Category, ClassifiedEntry, Movement } from '../../model/types'
 import { useUI } from '../../store/ui'
 import { Button, Card, Segmented } from '../../ui/components/primitives'
 import { useWidth } from '../../ui/useWidth'
@@ -38,22 +38,23 @@ const size = (list: ClassifyRow[]) => list.reduce((n, r) => n + r.ids.length, 0)
 export function ClassifyScreen() {
   const { movements, loading } = useRawMovements()
   const categories = useCategories()
-  if (loading || (!categories.length && movements.length)) return null
-  // Las categorías, ya cargadas: una consulta nueva dentro de la lista empezaría vacía y la foto saldría mal.
-  return <Classify movements={movements} categories={categories} />
+  const accounts = useLoadedAccounts()
+  if (loading || !accounts || (!categories.length && movements.length)) return null
+  // Las categorías y las cuentas, ya cargadas: una consulta nueva dentro de la lista empezaría vacía y la foto saldría mal.
+  return <Classify movements={movements} categories={categories} accounts={accounts} />
 }
 
 /** Foto de lo que falta: mientras clasificas, nada cambia de sitio ni de propuesta. */
-function snapshot(movements: Movement[], categories: Category[]) {
+function snapshot(movements: Movement[], categories: Category[], accounts: Account[]) {
   const refunds = refundPairs(movements)
   const paired = new Set(refunds.flat())
   const loose = paired.size ? movements.filter((m) => !paired.has(m.id)) : movements
   const reserve = reserveCategoryIds(categories)
   const popular = popularCategories(loose, categories, reserve)
-  return { rows: classifyRows(loose, categories, reserve, autoContext(movements), popular), refunds, popular }
+  return { rows: classifyRows(loose, categories, reserve, autoContext(movements, accounts), popular), refunds, popular }
 }
 
-function Classify({ movements, categories }: { movements: Movement[]; categories: Category[] }) {
+function Classify({ movements, categories, accounts }: { movements: Movement[]; categories: Category[]; accounts: Account[] }) {
   const toast = useUI((s) => s.toast)
   const navigate = useUI((s) => s.navigate)
   const { wide, toggle, open, setOpen } = useClassify()
@@ -62,7 +63,7 @@ function Classify({ movements, categories }: { movements: Movement[]; categories
   const [remember, setRemember] = useState(true)
   const [reviewing, setReviewing] = useState(false)
   const [shown, setShown] = useState(PAGE)
-  const [{ rows, refunds, popular }, setSnap] = useState(() => snapshot(movements, categories))
+  const [{ rows, refunds, popular }, setSnap] = useState(() => snapshot(movements, categories, accounts))
   /** Lo hecho desde la foto: primero se marca y se va; luego ya no está. */
   const [done, setDone] = useState<Record<string, { name: string; gone?: boolean }>>({})
   const [later, setLater] = useState<string[]>([])
@@ -70,7 +71,6 @@ function Classify({ movements, categories }: { movements: Movement[]; categories
   const [ref, width] = useWidth()
 
   const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories])
-  const accounts = useAccounts()
   const fromOf = useMemo(() => {
     const names = new Map(accounts.map((a) => [a.id, a.name]))
     const account = new Map(movements.map((m) => [m.id, m.accountId]))
@@ -147,8 +147,8 @@ function Classify({ movements, categories }: { movements: Movement[]; categories
 
   /** Hace la foto otra vez con lo que hay guardado: desde el historial o la revisión puede volver algo de otro día. */
   const refresh = async () => {
-    const [ms, cats] = await Promise.all([queries.movementsByDateDesc(), queries.categoriesInOrder()])
-    setSnap(snapshot(ms, cats))
+    const [ms, cats, accs] = await Promise.all([queries.movementsByDateDesc(), queries.categoriesInOrder(), queries.accountsInOrder()])
+    setSnap(snapshot(ms, cats, accs))
     setDone({})
     setLast(null)
     saved.current.clear()

@@ -7,7 +7,7 @@ import { shade } from '../../lib/color'
 import type { BalanceSeg, BalanceSnapshot } from '../../model/balance'
 import { fmtMoney, fmtPercent } from '../../model/format'
 import { ambientFor } from '../city/ambient'
-import type { ResolvedQuality, SceneColors } from '../common'
+import { sceneDpr, type ResolvedQuality, type SceneColors } from '../common'
 import { FogRig, Sky } from '../shared/atmosphere'
 import { LabelLayer, LabelProjector, type LabelSpec } from '../shared/labels'
 
@@ -320,7 +320,7 @@ export function BalanceCanvas(props: BalanceCanvasProps) {
     <div className="absolute inset-0">
       <Canvas
         shadows={high ? 'percentage' : false}
-        dpr={high ? [1, 2] : 1}
+        dpr={sceneDpr(quality)}
         gl={{ antialias: true, powerPreference: 'high-performance' }}
         camera={{ position: [20, 24, 60], fov: 38, near: 0.5, far: 5000 }}
         onPointerMissed={() => props.onHover(null)}

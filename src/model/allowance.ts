@@ -1,3 +1,4 @@
+import { outflow } from './accounts'
 import { nextOccurrence, type Recurring } from './recurring'
 import type { ISODate, Movement } from './types'
 
@@ -36,7 +37,11 @@ function median(xs: number[]): number {
  * los cargos fijos que faltan y lo que apartas a ahorro. Prudente a propósito: ante la duda, resta. Null si no se sabe
  * de ningún ingreso, porque entonces no hay de qué restar.
  */
-export function dailyAllowance(movements: Pick<Movement, 'date' | 'amount' | 'kind'>[], recurring: Recurring[], today: ISODate): Allowance | null {
+export function dailyAllowance(
+  movements: Pick<Movement, 'date' | 'amount' | 'kind' | 'auto' | 'still'>[],
+  recurring: Recurring[],
+  today: ISODate,
+): Allowance | null {
   const [y, m, day] = today.split('-').map(Number)
   const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
   const cur = today.slice(0, 7)
@@ -49,12 +54,14 @@ export function dailyAllowance(movements: Pick<Movement, 'date' | 'amount' | 'ki
   let spent = 0
   let moved = 0
   for (const mv of movements) {
+    // Los intereses que calcula la app se quedan donde están: no son dinero para gastar.
+    if (mv.auto?.type === 'interest') continue
     const k = mv.date.slice(0, 7)
     if (k === cur) {
       if (mv.date > today) continue
       if (mv.kind === 'income') income += mv.amount
       else if (mv.kind === 'expense') spent -= mv.amount
-      else moved -= mv.amount
+      else moved += outflow(mv)
       continue
     }
     const p = past.get(k)
@@ -63,7 +70,7 @@ export function dailyAllowance(movements: Pick<Movement, 'date' | 'amount' | 'ki
     if (mv.kind === 'income') {
       p.income += mv.amount
       if (+mv.date.slice(8, 10) > day) p.later += mv.amount
-    } else if (mv.kind === 'transfer') p.moved -= mv.amount
+    } else if (mv.kind === 'transfer') p.moved += outflow(mv)
   }
 
   const months = [...past.values()].filter((p) => p.active)

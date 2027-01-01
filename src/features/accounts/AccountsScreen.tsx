@@ -2,9 +2,9 @@ import clsx from 'clsx'
 import { ChevronDown, KeyRound, Landmark, Plus, RefreshCw, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { bankEnabled, syncAccounts } from '../../bank/run'
-import { manualSync, MIN_AUTO_HOURS } from '../../bank/sync'
+import { manualSync, MIN_AUTO_HOURS, syncPhrase } from '../../bank/sync'
 import { useBankSecret, useSettings } from '../../data/hooks'
-import { assignAccount, deleteBankSecret, saveSettings } from '../../data/repo'
+import { assignAccount, deleteBankSecret, saveSettings, undoAssign } from '../../data/repo'
 import { accountCurrency } from '../../model/accounts'
 import type { Account } from '../../model/types'
 import { useUI } from '../../store/ui'
@@ -44,10 +44,9 @@ export function AccountsScreen() {
     setSyncing(true)
     const out = await syncAccounts({ manual: true })
     setSyncing(false)
-    const added = out.reduce((n, o) => n + o.added, 0)
     const failed = out.filter((o) => o.error)
     toast(
-      failed.length ? `${failed.length} cuenta(s) con problemas: mira el aviso de cada una` : `Sincronizado: ${added} movimientos nuevos`,
+      failed.length ? `${failed.length} cuenta(s) con problemas: mira el aviso de cada una` : `Sincronizado: ${syncPhrase(out)}`,
       failed.length ? 'error' : 'ok',
     )
   }
@@ -85,7 +84,7 @@ export function AccountsScreen() {
               </>
             )}
           </div>
-          <div className="flex flex-wrap gap-2 max-sm:w-full">
+          <div className="flex flex-wrap gap-2 max-sm:w-full max-sm:*:flex-auto max-sm:*:px-2.5">
             {bankEnabled && secret && banks.length > 0 && (
               <Button
                 onClick={() => void syncAll()}
@@ -98,11 +97,11 @@ export function AccountsScreen() {
             )}
             {bankEnabled && secret && (
               <Button onClick={() => setConnect({})}>
-                <Landmark size={15} /> Conectar un banco
+                <Landmark size={15} /> Conectar banco
               </Button>
             )}
             <Button variant={accounts.length ? 'subtle' : 'primary'} onClick={() => setEditing('new')}>
-              <Plus size={15} /> Añadir cuenta
+              <Plus size={15} /> {bankEnabled && secret ? 'Añadir a mano' : 'Añadir cuenta'}
             </Button>
           </div>
         </div>
@@ -152,10 +151,11 @@ export function AccountsScreen() {
 function Loose({ count, accounts }: { count: number; accounts: Account[] }) {
   const toast = useUI((s) => s.toast)
   const put = async (id: string) => {
-    const ids = await assignAccount(id)
-    toast(`${ids.length.toLocaleString('es-ES')} movimientos en «${accounts.find((a) => a.id === id)?.name}»`, 'ok', {
+    const receipt = await assignAccount(id)
+    const n = receipt.ids.length
+    toast(`${n === 1 ? '1 movimiento' : `${n.toLocaleString('es-ES')} movimientos`} en «${accounts.find((a) => a.id === id)?.name}»`, 'ok', {
       label: 'Deshacer',
-      run: () => void assignAccount(id, 'out', ids),
+      run: () => void undoAssign(receipt),
     })
   }
   return (

@@ -26,29 +26,90 @@ export interface Aspsp {
   beta?: boolean
 }
 
+/** Identificador de una cuenta, una tarjeta o una empresa. `scheme_name`: CPAN (tarjeta), MIBN (IBAN tapado), BBAN… */
+export interface EbId {
+  identification?: string | null
+  scheme_name?: string | null
+}
+
+export interface EbAccountRef {
+  iban?: string | null
+  other?: EbId | null
+}
+
+export interface EbAgent {
+  bic_fi?: string | null
+  name?: string | null
+}
+
 export interface EbAccount {
-  uid: string
-  account_id?: { iban?: string; other?: { identification?: string } } | null
+  uid?: string
+  account_id?: EbAccountRef | null
+  all_account_ids?: EbId[] | null
+  account_servicer?: EbAgent | null
   identification_hash?: string
   currency?: string
+  /** Suele ser el titular. */
   name?: string | null
   product?: string | null
   details?: string | null
+  cash_account_type?: string | null
+  /** Relación contigo: titular, cotitular… */
+  psu_status?: string | null
+  credit_limit?: EbAmount | null
+}
+
+export interface EbAmount {
+  amount: string
+  currency: string
+}
+
+export interface EbParty {
+  name?: string | null
+  postal_address?: {
+    street_name?: string | null
+    building_number?: string | null
+    post_code?: string | null
+    town_name?: string | null
+    country_sub_division?: string | null
+    country?: string | null
+    address_line?: string[] | null
+  } | null
+  organisation_id?: EbId | null
+  contact_details?: { email_address?: string | null; phone_number?: string | null } | null
 }
 
 export interface EbTransaction {
+  /** Único y estable dentro de la cuenta. */
   entry_reference?: string | null
+  /** Solo para pedir su detalle: puede cambiar de una lectura a otra. */
   transaction_id?: string | null
   booking_date?: string | null
   value_date?: string | null
+  /** Con tarjeta, el día de la compra. */
   transaction_date?: string | null
-  transaction_amount: { amount: string; currency: string }
+  transaction_amount: EbAmount
   credit_debit_indicator: 'CRDT' | 'DBIT'
   status?: string | null
   remittance_information?: string[] | null
-  creditor?: { name?: string | null } | null
-  debtor?: { name?: string | null } | null
-  bank_transaction_code?: { description?: string | null } | null
+  creditor?: EbParty | null
+  debtor?: EbParty | null
+  creditor_account?: EbAccountRef | null
+  debtor_account?: EbAccountRef | null
+  /** La documentación dice lista; su ejemplo trae uno suelto. */
+  creditor_account_additional_identification?: EbId | EbId[] | null
+  debtor_account_additional_identification?: EbId | EbId[] | null
+  creditor_agent?: EbAgent | null
+  debtor_agent?: EbAgent | null
+  merchant_category_code?: string | null
+  bank_transaction_code?: { description?: string | null; code?: string | null; sub_code?: string | null } | null
+  balance_after_transaction?: EbAmount | null
+  reference_number?: string | null
+  /** SDDM: mandato de un recibo domiciliado; INTL: referencia RF… */
+  reference_number_schema?: string | null
+  /** `instructed_amount`: lo que costó en la moneda en que se pagó. */
+  exchange_rate?: { unit_currency?: string | null; exchange_rate?: string | null; instructed_amount?: EbAmount | null } | null
+  /** La nota que has escrito tú en la app del banco. */
   note?: string | null
 }
 
@@ -170,15 +231,21 @@ export function ebClient(transport: EbTransport) {
     },
     async balance(uid: string): Promise<BankLink['balance']> {
       const r = await call<{ balances?: EbBalance[] }>({ method: 'GET', path: `/accounts/${encodeURIComponent(uid)}/balances` })
+      const first = (...types: string[]) => types.map((t) => r.balances?.find((b) => b.balance_type === t)).find(Boolean)
       // Mejor el disponible o el contable de cierre; si no, el primero que haya.
-      const pick = ['ITAV', 'CLAV', 'ITBD', 'CLBD', 'XPCD'].map((t) => r.balances?.find((b) => b.balance_type === t)).find(Boolean) ?? r.balances?.[0]
+      const pick = first('ITAV', 'CLAV', 'ITBD', 'CLBD', 'XPCD') ?? r.balances?.[0]
       if (!pick) return undefined
+      const amount = Number(pick.balance_amount.amount)
+      const booked = Number(first('ITBD', 'CLBD')?.balance_amount.amount ?? NaN)
       return {
-        amount: Number(pick.balance_amount.amount),
+        amount,
         date: pick.reference_date ?? new Date().toISOString().slice(0, 10),
         currency: realCurrency(pick.balance_amount.currency),
+        ...(Number.isFinite(booked) && booked !== amount ? { booked } : {}),
       }
     },
+    /** Los datos de una cuenta ya conectada, sin renovar el permiso. */
+    details: (uid: string) => call<EbAccount>({ method: 'GET', path: `/accounts/${encodeURIComponent(uid)}/details` }),
   }
 }
 

@@ -6,7 +6,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { useAccounts, useCategoryMap, useCategories, useFilteredMovements, useSettings, useUnclassifiedCount } from '../../data/hooks'
 import { deleteMovements, recategorize, restoreMovements } from '../../data/repo'
 import { withAlpha } from '../../lib/color'
+import { accountPhrase, peerOf } from '../../model/accounts'
 import { amountAs, totals } from '../../model/aggregate'
+import { displayName, userNote } from '../../model/concept'
 import { fmtDate, fmtMoney, fmtMonth, savingsPhrase } from '../../model/format'
 import { fineCount } from '../../model/fineFilter'
 import { dayLabel, foundElsewhere, freshIds, groupByDay, searchEverywhere, type ListItem } from '../../model/movementList'
@@ -18,9 +20,10 @@ import { Button, Card, CategoryChip, Money, Stat } from '../../ui/components/pri
 import { CategoryIcon } from '../../ui/icons'
 import { navItem } from '../../ui/nav'
 import { useCompact } from '../../ui/useCompact'
+import { AccountBar } from '../accounts/AccountBar'
 import { AccountIcon } from '../accounts/AccountTile'
-import { offerRule } from '../categories/offerRule'
 import { CategorySelect } from '../categories/CategorySelect'
+import { useOfferRule } from '../categories/useOfferRule'
 import { Welcome } from '../onboarding/Welcome'
 
 type SortKey = 'date' | 'concept' | 'category' | 'amount'
@@ -29,7 +32,7 @@ export function MovementsScreen() {
   const { all, filtered } = useFilteredMovements()
   const catMap = useCategoryMap()
   const settings = useSettings()
-  const editMovement = useUI((s) => s.editMovement)
+  const openMovement = useUI((s) => s.openMovement)
   const categories = useCategories()
   const filters = useUI((s) => s.filters)
   const setFilters = useUI((s) => s.setFilters)
@@ -39,6 +42,7 @@ export function MovementsScreen() {
   const navigate = useUI((s) => s.navigate)
   const compact = useCompact()
   const toast = useUI((s) => s.toast)
+  const offerRule = useOfferRule()
   const [sort, setSort] = useState<Sort>({ key: 'date', dir: -1 })
   const [selected, setSelected] = useState<Set<string>>(new Set())
   // En el móvil las casillas solo aparecen al pulsar «Seleccionar»: el sitio es para el concepto.
@@ -88,7 +92,7 @@ export function MovementsScreen() {
     const message = `${selected.size} movimientos → ${target?.name}${back ? ' (lo que entró, resta)' : turned ? ' (signo ajustado)' : ''}`
     // Si todos son el mismo concepto, ofrecer una regla para que los próximos lleguen ya clasificados.
     const concepts = new Set(selectedRows.map((m) => m.conceptKey))
-    if (target && concepts.size === 1) offerRule(toast, selectedRows[0].concept, target.id, target.name, message)
+    if (target && concepts.size === 1) offerRule(message, selectedRows[0], target)
     else toast(message)
     stopSelecting()
   }
@@ -101,6 +105,7 @@ export function MovementsScreen() {
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
+      <AccountBar />
       {compact ? (
         <Card className="grid grid-cols-3 gap-3 px-4 py-3">
           {(
@@ -221,10 +226,10 @@ export function MovementsScreen() {
               onSelecting={() => (selecting ? stopSelecting() : setSelecting(true))}
               selected={selected}
               onToggle={toggle}
-              onOpen={(id) => editMovement(id)}
+              onOpen={openMovement}
             />
           ) : (
-            <MovementTable rows={rows} sort={sort} onSort={toggleSort} fresh={fresh} selected={selected} onToggle={toggle} onOpen={(id) => editMovement(id)} />
+            <MovementTable rows={rows} sort={sort} onSort={toggleSort} fresh={fresh} selected={selected} onToggle={toggle} onOpen={openMovement} />
           )}
         </>
       )}
@@ -299,7 +304,7 @@ function MovementCards({
   onOpen: (id: string) => void
 }) {
   const catMap = useCategoryMap()
-  const accounts = useAccountMap()
+  const whereOf = useWhere()
   const list = useRef<HTMLDivElement>(null)
   const byDay = sort.key === 'date'
   const items = useMemo<ListItem[]>(() => (byDay ? groupByDay(rows) : rows.map((movement) => ({ type: 'movement', movement }))), [rows, byDay])
@@ -373,6 +378,7 @@ function MovementCards({
           const cat = catMap.get(m.categoryId)
           const color = cat?.color ?? '#888888'
           const isSel = selected.has(m.id)
+          const where = whereOf(m)
           return (
             <button
               key={item.key}
@@ -396,13 +402,13 @@ function MovementCards({
                 {selecting ? isSel && <Check size={18} /> : <CategoryIcon name={cat?.icon ?? 'CircleDashed'} size={17} />}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[15px] font-medium">{m.concept}</span>
+                <span className="block truncate text-[15px] font-medium">{displayName(m.concept)}</span>
                 <span className="flex items-center gap-1.5 text-xs text-ink-muted">
                   {fresh.has(m.id) && <span className="shrink-0 font-semibold text-accent-2">Nuevo</span>}
                   <span className="truncate">
                     {!byDay && `${fmtDate(shownDate(m))} · `}
                     {cat?.name ?? 'Sin categoría'}
-                    {accounts.size > 1 && m.accountId && ` · ${accounts.get(m.accountId)?.name ?? ''}`}
+                    {where && ` · ${where}`}
                     {m.realDate && ` · cuenta en ${bookedMonth(m)}`}
                   </span>
                 </span>
@@ -453,6 +459,7 @@ function MovementTable({
 }) {
   const catMap = useCategoryMap()
   const accounts = useAccountMap()
+  const whereOf = useWhere()
   const parent = useRef<HTMLDivElement>(null)
   const v = useVirtualizer({ count: rows.length, getScrollElement: () => parent.current, estimateSize: () => 52, overscan: 12 })
   const focusId = useUI((s) => s.focus?.id)
@@ -490,6 +497,8 @@ function MovementTable({
             const m = rows[item.index]
             const cat = catMap.get(m.categoryId)
             const isSel = selected.has(m.id)
+            // El texto del banco, que repite el concepto, se lee en la ficha.
+            const below = [peerOf(m) && whereOf(m), userNote(m)].filter(Boolean).join(' · ')
             return (
               <div
                 key={m.id}
@@ -519,13 +528,15 @@ function MovementTable({
                 </span>
                 <span className="min-w-0">
                   <span className="flex items-center gap-1.5">
-                    <SourceIcon m={m} account={accounts.get(m.accountId ?? '')} />
-                    <span className="truncate">{m.concept}</span>
+                    <SourceIcon m={m} account={accounts.get(m.accountId ?? peerOf(m) ?? '')} />
+                    <span className="truncate" title={m.concept}>
+                      {displayName(m.concept)}
+                    </span>
                     {fresh.has(m.id) && (
                       <span className="shrink-0 rounded-full bg-accent-2/15 px-1.5 text-[11px] font-semibold text-accent-2 uppercase">nuevo</span>
                     )}
                   </span>
-                  {m.notes && <span className="block truncate text-xs text-ink-faint">{m.notes}</span>}
+                  {below && <span className="block truncate text-xs text-ink-faint">{below}</span>}
                 </span>
                 <span className="min-w-0">
                   <CategoryChip category={cat} />
@@ -563,4 +574,11 @@ function SourceIcon({ m, account }: { m: Movement; account?: Account }) {
 function useAccountMap() {
   const accounts = useAccounts()
   return useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts])
+}
+
+/** En qué cuenta está cada uno («Banco», «Banco → Hucha»). Con una sola, o mirando solo la suya, no hace falta decirlo. */
+function useWhere() {
+  const accounts = useAccountMap()
+  const one = useUI((s) => s.filters.accountIds?.length === 1)
+  return (m: Movement) => (accounts.size < 2 || (one && !peerOf(m)) ? undefined : accountPhrase(m, (id) => accounts.get(id)?.name))
 }

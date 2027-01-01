@@ -9,12 +9,16 @@ import {
   offeredAccounts,
   consentLimit,
   consentUntil,
+  detailsFrom,
   fetchRange,
+  fit,
   suggestSyncFrom,
   internalTransfers,
   isDue,
   manualSync,
+  syncPhrase,
   maskIban,
+  pendingOf,
   reconcile,
   toDrafts,
   type Categorizer,
@@ -56,6 +60,16 @@ describe('sincronización: cuándo y qué pedir', () => {
     expect(fetchRange({ syncFrom: '2026-01-01', syncedThrough: '2026-10-15' }, '2026-10-19').dateFrom).toBe('2026-10-08')
   })
 
+  it('una sola vez, vuelve a leer lo reciente para completar los datos que antes no se guardaban', () => {
+    const before = { syncedThrough: '2026-10-15' }
+    expect(detailsFrom(before, '2026-10-19')).toBe('2026-07-22')
+    expect(detailsFrom({ ...before, detailed: true }, '2026-10-19')).toBeUndefined()
+    // Ni antes de «traer desde», ni si no hay nada que ganar, ni en una cuenta recién conectada (ya se lee entera).
+    expect(detailsFrom({ ...before, syncFrom: '2026-09-01' }, '2026-10-19')).toBe('2026-09-01')
+    expect(detailsFrom({ ...before, syncFrom: '2026-10-10' }, '2026-10-19')).toBeUndefined()
+    expect(detailsFrom({}, '2026-10-19')).toBeUndefined()
+  })
+
   it('propone traer del banco desde el día siguiente a lo último importado o apuntado (sin contar efectivo ni lo del banco)', () => {
     const ms = [
       { date: '2026-09-30', source: 'import' as const },
@@ -83,6 +97,18 @@ describe('sincronización: cuándo y qué pedir', () => {
     expect(manualSync({ validUntil: valid, manualSyncAt: now - 3_600_000 }, now)).toEqual({ ok: false, nextAt: now + 23 * 3_600_000 })
     expect(manualSync({ validUntil: valid, manualSyncAt: now - DAY }, now).ok).toBe(true)
     expect(manualSync({ validUntil: new Date(now - 1000).toISOString() }, now).ok).toBe(false)
+  })
+
+  it('dice lo que ha llegado y lo que era con una cuenta virtual', () => {
+    expect(syncPhrase([])).toBe('0 movimientos nuevos')
+    expect(syncPhrase([{ added: 1 }, { added: 0, virtual: 0 }])).toBe('1 movimiento nuevo')
+    expect(syncPhrase([{ added: 9, virtual: 1 }, { added: 3 }])).toBe('12 movimientos nuevos · 1 traspaso con tus cuentas virtuales')
+    expect(
+      syncPhrase([
+        { added: 9, virtual: 1 },
+        { added: 3, virtual: 2 },
+      ]),
+    ).toBe('12 movimientos nuevos · 3 traspasos con tus cuentas virtuales')
   })
 
   it('avisa una semana antes de que caduque el permiso', () => {
@@ -150,11 +176,151 @@ describe('sincronización: del banco a movimientos', () => {
     ])
     const plan = reconcile(drafts, { id: 'bbva' }, existing, accounts, categorizer(), 0)
     expect(plan.skipped).toBe(1)
-    expect(plan.linked).toEqual([{ id: 'manual', externalId: 'eb:R1' }])
+    // Lo apuntaste tú: se guarda también lo que pone el banco.
+    expect(plan.linked).toEqual([{ id: 'manual', externalId: 'eb:R1', details: { text: 'LIDL' } }])
     // Los 40 € del cajero no son el gasto en efectivo (ese es de otra cuenta): entran nuevos.
     expect(plan.added.map((m) => m.externalId)).toEqual(['eb:R2'])
     expect(plan.added[0]).toMatchObject({ accountId: 'bbva', source: 'bank', amount: -40, kind: 'expense', categoryId: 'sin' })
     expect(plan.through).toBe('2026-10-10')
+  })
+
+  describe('reconocer lo ya traído', () => {
+    const GB = 'GB82WEST12345698765432'
+    const pay = (p: Partial<EbTransaction> = {}) => tx({ amount: '30', remittance_information: ['TRINCO'], ...p })
+    const had = (p: Partial<Movement>) =>
+      mv({ id: 'ya', date: '2026-10-10', amount: -30, concept: 'Trinco', conceptKey: 'trinco', source: 'bank', accountId: 'bbva', ...p })
+    const run = (txs: EbTransaction[], existing: Movement[], newFrom?: string) =>
+      fit(toDrafts(txs), { id: 'bbva' }, existing, [{ id: 'bbva', kind: 'bank' }], newFrom)
+
+    it('solo se completan sus datos, una vez', () => {
+      const rich = pay({ entry_reference: 'R1', creditor: { name: 'Trinco' }, creditor_account: { iban: GB } })
+      const first = run([rich], [had({ externalId: 'eb:R1' })])
+      expect(first).toMatchObject({ fresh: [], skipped: 1, updated: [{ id: 'ya', patch: { details: { peer: { name: 'Trinco', account: GB } } } }] })
+      expect(first.updated[0].patch).not.toHaveProperty('externalId')
+      const again = run([rich], [had({ externalId: 'eb:R1', details: first.updated[0].patch.details })])
+      expect(again).toMatchObject({ updated: [], skipped: 1 })
+      // Lo que ya no viene no se pierde.
+      const merged = run([pay({ entry_reference: 'R1', merchant_category_code: '5812' })], [had({ externalId: 'eb:R1', details: { card: '1234' } })])
+      expect(merged.updated[0].patch.details).toEqual({ card: '1234', mcc: '5812' })
+    })
+
+    it('aunque el banco le cambie el identificador', () => {
+      // El de la operación no vale para reconocerla: cambia de una lectura a otra.
+      const a = toDrafts([pay({ transaction_id: 'T1' })])[0]
+      const b = toDrafts([pay({ transaction_id: 'T2' })])[0]
+      expect(a.externalId).toBe(b.externalId)
+      // Hasta la 0.28 se guardaba ese: se reconoce y se cambia por el estable.
+      expect(run([pay({ transaction_id: 'T1' })], [had({ externalId: 'eb:T1' })])).toMatchObject({
+        fresh: [],
+        updated: [{ id: 'ya', patch: { externalId: a.externalId } }],
+      })
+      // Y si ya no es ni ese: el mismo día, importe y texto.
+      expect(run([pay({ transaction_id: 'T9' })], [had({ externalId: 'eb:T1' })])).toMatchObject({ fresh: [], updated: [{ id: 'ya' }] })
+      // Dos compras iguales el mismo día siguen siendo dos.
+      expect(run([pay({ entry_reference: 'R1' }), pay({ entry_reference: 'R2' })], [had({ externalId: 'eb:R1' })]).fresh.map((d) => d.externalId)).toEqual([
+        'eb:R2',
+      ])
+      expect(run([pay({ remittance_information: ['ZURBA'] })], [had({ externalId: 'eb:T1' })]).fresh).toHaveLength(1)
+    })
+
+    it('una referencia repetida en otra cuenta no es el mismo movimiento', () => {
+      const other = had({ externalId: 'eb:R1', accountId: 'revolut', amount: -7 })
+      expect(run([pay({ entry_reference: 'R1' })], [other]).fresh).toHaveLength(1)
+      // La misma cuenta conectada dos veces: ahí sí coincide todo.
+      expect(run([pay({ entry_reference: 'R1' })], [had({ externalId: 'eb:R1', accountId: 'vieja' })])).toMatchObject({ fresh: [], updated: [] })
+    })
+
+    it('al volver a conectar un banco, lo que se quedó sin cuenta vuelve a la suya', () => {
+      expect(run([pay({ entry_reference: 'R1' })], [had({ externalId: 'eb:R1', accountId: undefined })]).updated).toEqual([
+        { id: 'ya', patch: { accountId: 'bbva' } },
+      ])
+    })
+
+    it('al releer lo antiguo no vuelve lo que borraste, y la misma línea dos veces es una', () => {
+      const old = pay({ entry_reference: 'R0', booking_date: '2026-08-01' })
+      expect(run([old, pay({ entry_reference: 'R1' })], [], '2026-10-01').fresh.map((d) => d.externalId)).toEqual(['eb:R1'])
+      expect(run([pay({ entry_reference: 'R1' }), pay({ entry_reference: 'R1' })], [])).toMatchObject({ fresh: [{ externalId: 'eb:R1' }], skipped: 1 })
+    })
+
+    it('lo que aún no se ha asentado se enseña aparte', () => {
+      const txs = [
+        pay({ status: 'PDNG', booking_date: '2026-10-18' }),
+        pay({ status: 'HOLD', booking_date: undefined, transaction_date: '2026-10-19', remittance_information: ['HOTEL ZURBA'] }),
+        pay({ status: 'RJCT' }),
+        pay(),
+      ]
+      expect(toDrafts(txs)).toHaveLength(1)
+      expect(pendingOf(txs)).toEqual([
+        { date: '2026-10-19', amount: -30, concept: 'Hotel Zurba' },
+        { date: '2026-10-18', amount: -30, concept: 'Trinco' },
+      ])
+    })
+  })
+
+  it('a la misma cuenta o por el mismo recibo, la categoría de siempre aunque el texto cambie', () => {
+    const peer = (account: string) => ({ peer: { account } })
+    const rent = (id: string, date: string, categoryId = 'super') =>
+      mv({ id, date, amount: -600, concept: `Zurba ${id}`, conceptKey: `zurba ${id}`, categoryId, source: 'bank', details: peer('ACC1') })
+    const of = (history: Movement[], details: Movement['details'], amount = -600, concept = 'Otra cosa') =>
+      categorize({ date: '2026-10-02', externalId: 'x', concept, amount, details }, categorizer(history)).id
+    const twice = [rent('a', '2026-08-01'), rent('b', '2026-09-01')]
+    expect(of(twice, peer('ACC1'))).toBe('super')
+    // Con una sola vez no basta, ni si han ido a sitios distintos, ni en el otro sentido, ni a otra cuenta.
+    expect(of([twice[0]], peer('ACC1'))).toBe('sin')
+    expect(of([...twice, rent('c', '2026-07-01', 'nomina')], peer('ACC1'))).toBe('sin')
+    expect(of(twice, peer('ACC1'), 600)).toBe('otros-ing')
+    expect(of(twice, peer('ACC2'))).toBe('sin')
+    // El mandato de un recibo es un contrato: con uno basta.
+    const bill = mv({
+      id: 'r',
+      date: '2026-09-01',
+      amount: -40,
+      concept: 'Recibo 991',
+      conceptKey: 'recibo 991',
+      categoryId: 'super',
+      details: { reference: 'M7', mandate: true },
+    })
+    expect(of([bill], { reference: 'M7', mandate: true }, -45, 'Adeudo 992')).toBe('super')
+    expect(of([bill], { reference: 'M7' }, -45, 'Adeudo 992')).toBe('sin')
+  })
+
+  it('si el IBAN del otro lado es tuyo, es un traspaso ponga lo que ponga, y el tipo de comercio ayuda con lo demás', () => {
+    const GB = 'GB82WEST12345698765432'
+    const base = {
+      ...categorizer([]),
+      categories: [...categories, cat('restaurants', 'expense')],
+      fallback: { expense: 'sin', income: 'otros-ing', transfer: 'traspasos' },
+      auto: { ctx: autoContext([], [{ match: { ibans: [GB] } }]), ids: new Map([['restaurants', 'restaurants']]) },
+    }
+    const of = (details: Movement['details'], c: Categorizer = base) =>
+      categorize({ date: '2026-10-02', externalId: 'x', concept: 'INV GESTZURBA SL', amount: -9, details }, c).id
+    expect(of({ peer: { account: GB } })).toBe('traspasos')
+    expect(of({ peer: { account: 'ES9121000418450200051332' } })).toBe('sin')
+    expect(of({ mcc: '5812' })).toBe('restaurants')
+    // Una regla tuya manda sobre el tipo de comercio, pero no convierte en gasto un traspaso entre tus cuentas.
+    const rule = { id: 'r', name: 'r', matchType: 'contains' as const, pattern: 'gestzurba', enabled: true, priority: 0, set: { categoryId: 'super' } }
+    const withRule = { ...base, rules: compileRules([rule], base.categories) }
+    expect(of({ mcc: '5812' }, withRule)).toBe('super')
+    expect(of({ peer: { account: GB } }, withRule)).toBe('traspasos')
+  })
+
+  it('un traspaso a una cuenta virtual por su IBAN no se empareja con otra cosa; si solo era una sospecha, manda el de verdad', () => {
+    const sale = (p: Partial<Movement>) =>
+      mv({
+        id: 'sale',
+        date: '2026-10-05',
+        amount: -300,
+        accountId: 'bbva',
+        kind: 'transfer',
+        categoryId: 'traspasos',
+        peerAccountId: 'hucha',
+        concept: 'Traspaso',
+        ...p,
+      })
+    const entra = mv({ id: 'entra', date: '2026-10-06', amount: 300, accountId: 'revolut', kind: 'transfer', concept: 'Traspaso' })
+    const pairs = (m: Movement) => internalTransfers([m, entra], new Set(['bbva', 'revolut']), autoContext([]))
+    expect(pairs(sale({}))).toEqual([])
+    expect(pairs(sale({ peerGuess: true }))).toEqual([['sale', 'entra']])
   })
 
   it('categoriza con las reglas, luego con el historial; lo que devuelve un comercio resta de donde fue la compra', () => {
@@ -354,6 +520,11 @@ describe('conectar y renovar', () => {
       ['Cuenta Online', 'ES12 •••• 3456', undefined],
       ['BBVA 1111', 'ES99 •••• 1111', undefined],
     ])
+    // El nombre del titular no es el de la cuenta, aunque solo haya una.
+    const one = offeredAccounts({ ...session, accounts: [{ ...session.accounts[0], name: 'GARCIA LOPEZ, ANA', product: 'Cuenta Uno' }] }, [])[0]
+    expect([one.name, one.info.holder, one.iban]).toEqual(['Cuenta Uno', 'GARCIA LOPEZ, ANA', 'ES1201820000000000003456'])
+    // Una cerrada o bloqueada viene sin identificador: no se puede leer.
+    expect(offeredAccounts({ ...session, accounts: [{ ...session.accounts[0], uid: undefined }] }, [])).toEqual([])
     // Si el banco pone a todas el nombre del titular, se distinguen por el final del IBAN; y «XXX» no es una moneda.
     const same = offeredAccounts({ ...session, accounts: session.accounts.map((a) => ({ ...a, name: 'ANA GARCIA', currency: 'XXX' })) }, [])
     expect(same.map((o) => [o.name, o.currency])).toEqual([

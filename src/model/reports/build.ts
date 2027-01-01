@@ -1,3 +1,4 @@
+import { accountPhrase, outflow } from '../accounts'
 import { dataBounds, descendantIds, isReturned, shareOf, totals, weigh } from '../aggregate'
 import { userNote } from '../concept'
 import { fmtDate, fmtMoney, fmtMonth, fmtPercent, savingsPhrase } from '../format'
@@ -132,7 +133,7 @@ function byRoot(c: Ctx, ms: Movement[], kind: Kind): { id: string; name: string;
       row = { id, name: cat?.name ?? NO_CAT, color: cat?.color ?? GREY, total: 0, count: 0 }
       acc.set(id, row)
     }
-    row.total += kind === 'transfer' ? -m.amount : weigh(m)
+    row.total += kind === 'transfer' ? outflow(m) : weigh(m)
     row.count++
   }
   return [...acc.values()].sort((a, b) => b.total - a.total)
@@ -235,7 +236,7 @@ function monthly(c: Ctx): ReportDoc {
     const r = rows[idx.get(monthKey(m.date))!]
     if (m.kind === 'income') r.income += m.amount
     else if (m.kind === 'expense') r.expense -= m.amount
-    else r.transfer -= m.amount
+    else r.transfer += outflow(m)
     r.count++
   }
   let acc = 0
@@ -291,7 +292,7 @@ function categories(c: Ctx): ReportDoc {
       const r = c.root(m.categoryId)
       const map = leaves.get(r) ?? new Map()
       const leaf = map.get(m.categoryId) ?? { total: 0, count: 0 }
-      leaf.total += kind === 'transfer' ? -m.amount : weigh(m)
+      leaf.total += kind === 'transfer' ? outflow(m) : weigh(m)
       leaf.count++
       map.set(m.categoryId, leaf)
       leaves.set(r, map)
@@ -395,9 +396,10 @@ function movementsList(c: Ctx): ReportDoc {
   const ms = c.scoped.filter((m) => kinds.has(m.kind)).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
   if (!ms.length) return empty(c, 'movements', title)
   const account = new Map(c.input.accounts.map((a) => [a.id, a.name]))
-  const accountOf = (m: Movement) => (m.accountId && account.get(m.accountId)) || ''
+  const accountOf = (m: Movement) => accountPhrase(m, (id) => account.get(id)) ?? ''
   // La cuenta, solo si alguno la tiene: si no, sería una columna vacía.
-  const at = <T>(v: T): T[] => (ms.some(accountOf) ? [v] : [])
+  const placed = ms.some(accountOf)
+  const at = <T>(v: T): T[] => (placed ? [v] : [])
   // Las notas, solo las tuyas: el texto del banco ya es el concepto, y repetido deja sin sitio a lo demás.
   const noted = ms.some(userNote)
   const note = <T>(v: T): T[] => (noted ? [v] : [])
