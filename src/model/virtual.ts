@@ -1,13 +1,14 @@
 import { normalizeKey } from '../lib/text'
 import { ibansOf, peerOf } from './accounts'
 import { isFromBank } from './aggregate'
+import { isPersonName } from './autocat'
 import { displayName } from './concept'
 import { bankOf, ibanIn, maskIban, sameAccount } from './iban'
 import { isRefundCategory } from './refunds'
 import { ruleMatcher } from './rules'
 import { rulePattern } from './ruleSuggest'
 import { oneSided, otherSide, TRANSFER_DAYS } from './transfers'
-import type { Account, Category, ISODate, Movement } from './types'
+import type { Account, Category, ISODate, Kind, Movement } from './types'
 
 /**
  * Cuentas virtuales: las que no se pueden conectar (Monzo, B100 sin Abanca, una hucha). Cuentan como las demás: un traspaso
@@ -31,8 +32,32 @@ export interface Recognised {
   sure: boolean
 }
 
-/** De qué cuenta tuya es el otro lado de un movimiento: por su IBAN (también las conectadas) o, en las demás, por el texto. */
-export function recogniser(accounts: Account[]): (m: Seen) => Recognised | undefined {
+const wordsIn = (s: string): string[] => normalizeKey(s).match(/[a-z0-9ñ]+/g) ?? []
+
+/**
+ * A qué IBAN va siempre lo que pone un traspaso. Lo dicen los que lo traen y vale para los que no: los de antes de la 0.29, que
+ * solo guardaban el concepto, o si un banco no siempre lo manda. Fuera lo que va a varios sitios y el nombre de quien lo
+ * recibe, sin más: el tuyo lo ponen los de todas tus cuentas.
+ */
+function ibanByWords(movements: Mv[], mine: string[]): Map<string, string> {
+  const seen = new Map<string, string | null>()
+  for (const m of movements) {
+    const iban = m.kind === 'transfer' ? accountOfPeer(m, mine) : undefined
+    const words = iban && ownWords(m.concept)
+    if (!words) continue
+    const name = m.details?.peer?.name ?? words
+    const isName = isPersonName(name) && wordsIn(words).every((w) => /\d/.test(w) || wordsIn(name).includes(w))
+    const was = seen.get(words)
+    seen.set(words, !isName && (was === undefined || (was && sameAccount(was, iban))) ? iban : null)
+  }
+  return new Map([...seen].filter((x): x is [string, string] => !!x[1]))
+}
+
+/**
+ * De qué cuenta tuya es el otro lado de un movimiento: por su IBAN (también las conectadas) o, en las demás, por el texto.
+ * `movements`: todos, para reconocer un traspaso sin IBAN por lo que ponen los que sí lo llevan.
+ */
+export function recogniser(accounts: Account[], movements: Mv[] = []): (m: Seen & { kind?: Kind }) => Recognised | undefined {
   const mine = bankIbans(accounts)
   const open = accounts.filter((a) => a.bank || !a.archived).map((account) => ({ account, ibans: ibansOf(account) }))
   const byIban = open.filter((x) => x.ibans.length)
@@ -40,15 +65,20 @@ export function recogniser(accounts: Account[]): (m: Seen) => Recognised | undef
     .filter((x) => !x.account.bank && x.account.match?.words?.length)
     .map((x) => ({ ...x, tests: x.account.match!.words!.map((pattern) => ruleMatcher({ matchType: 'contains', pattern })) }))
   if (!byIban.length && !byWords.length) return () => undefined
+  let told: Map<string, string> | undefined
   return (m) => {
     const other = (x: { account: Account }) => x.account.id !== m.accountId
+    const at = (iban?: string) => (iban ? byIban.find((x) => other(x) && x.ibans.some((i) => sameAccount(i, iban))) : undefined)
     const iban = accountOfPeer(m, mine)
-    const exact = iban && byIban.find((x) => other(x) && x.ibans.some((i) => sameAccount(i, iban)))
+    const exact = at(iban)
     if (exact) return { account: exact.account, sure: true }
     // Si se sabe el IBAN de los dos y no es el mismo, va a otro sitio aunque el texto se parezca.
     const text = byWords.length ? textOf(m) : ''
     const hit = byWords.find((x) => other(x) && !(iban && x.ibans.length) && x.tests.some((t) => t(text)))
-    return hit && { account: hit.account, sure: false }
+    if (hit) return { account: hit.account, sure: false }
+    const words = !iban && m.kind === 'transfer' && byIban.length ? ownWords(m.concept) : undefined
+    const alike = words ? at((told ??= ibanByWords(movements, mine)).get(words)) : undefined
+    return alike && { account: alike.account, sure: false }
   }
 }
 
@@ -117,7 +147,7 @@ const findable = (accounts: Account[]) => accounts.some((a) => !a.bank && !a.arc
  */
 export function findLinks(movements: Mv[], accounts: Account[], reserve: string[] = [], only?: Set<string>): Link[] {
   if (!findable(accounts) || only?.size === 0) return []
-  const find = recogniser(accounts)
+  const find = recogniser(accounts, movements)
   const manual = new Set(accounts.filter((a) => !a.bank).map((a) => a.id))
   const isMine = (m: Mv) => !!m.accountId && manual.has(m.accountId)
   const alone = new Set(oneSided(movements.filter((m) => m.kind === 'transfer' && !peerOf(m))).map((m) => m.id))
@@ -163,8 +193,11 @@ export function alreadyBrought(
 
 /** Los que solo estaban asociados a una cuenta por algo que le has quitado (un IBAN, un texto). Los que asociaste a mano se quedan. */
 export function lostLinks(movements: Mv[], accounts: Account[], before: Account): string[] {
-  const had = recogniser(accounts.map((a) => (a.id === before.id ? before : a)))
-  const has = recogniser(accounts)
+  const had = recogniser(
+    accounts.map((a) => (a.id === before.id ? before : a)),
+    movements,
+  )
+  const has = recogniser(accounts, movements)
   return movements.filter((m) => peerOf(m) === before.id && had(m)?.account.id === before.id && has(m)?.account.id !== before.id).map((m) => m.id)
 }
 
@@ -242,17 +275,21 @@ export function destinations(movements: Mv[], accounts: Account[], categories: P
   const manual = new Set(accounts.filter((a) => !a.bank).map((a) => a.id))
   const mine = bankIbans(accounts)
   const away = new Set(categories.filter((c) => c.kind === 'transfer' && !isRefundCategory(c)).map((c) => c.id))
+  const told = ibanByWords(movements, mine)
   const groups = new Map<string, Destination>()
   for (const m of oneSided(movements.filter((m) => m.kind === 'transfer' && away.has(m.categoryId) && !peerOf(m)))) {
     if (m.accountId && manual.has(m.accountId)) continue
     const place = placeOf(m, mine)
-    if (place.iban && mine.some((i) => sameAccount(i, place.iban))) continue
-    const key = place.iban ?? place.words ?? normalizeKey(displayName(m.concept))
+    const iban = place.iban ?? told.get(place.words ?? '')
+    if (iban && mine.some((i) => sameAccount(i, iban))) continue
+    const key = iban ?? place.words ?? normalizeKey(displayName(m.concept))
     const g = groups.get(key) ?? { ...place, key, ids: [], net: 0, last: '' }
     g.ids.push(m.id)
     g.net = Math.round((g.net + m.amount) * 100) / 100
-    // Se le llama como la última vez.
-    if (m.date > g.last) Object.assign(g, place, { last: m.date })
+    // Se le llama como la última vez que se supo su IBAN o, si no se sabe, como la última.
+    const better = !place.iban === !g.iban ? m.date > g.last : !!place.iban
+    if (better) Object.assign(g, { words: undefined }, place)
+    if (m.date > g.last) g.last = m.date
     groups.set(key, g)
   }
   return [...groups.values()].sort((a, b) => b.ids.length - a.ids.length || Math.abs(b.net) - Math.abs(a.net))

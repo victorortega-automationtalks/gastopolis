@@ -387,6 +387,51 @@ describe('a dónde mandas dinero y la app no lo ve', () => {
     ])
   })
 
+  describe('los que no traen IBAN, por lo que ponen los que sí', () => {
+    const peer = (account: string) => ({ details: { peer: { name: 'Ana López', account } } })
+    const ms = [
+      // De antes de la 0.29: solo el concepto.
+      mv('2026-03-02', -50, 'Broker Delta plan'),
+      mv('2026-04-02', -50, 'Transferencia Broker Delta plan 0099'),
+      // Tu nombre a secas lo ponen los de todas tus cuentas, y esto puede ser un gasto de verdad.
+      mv('2026-04-03', -10, 'Ana López'),
+      mv('2026-04-04', -20, 'Viaje Zurba', { kind: 'expense', categoryId: 'sin' }),
+      mv('2026-04-05', -7, 'Plimo'),
+      mv('2027-01-02', -50, 'Broker Delta plan', peer(GB)),
+      mv('2027-01-03', -10, 'Ana López', peer(GB)),
+      mv('2027-01-04', -20, 'Viaje Zurba', peer(GB)),
+      // Lo mismo, a dos sitios: no se sabe a cuál iba el de antes.
+      mv('2027-01-05', -7, 'Plimo', peer(GB)),
+      mv('2027-01-06', -7, 'Plimo', peer('NL91ABNA0417164300')),
+    ]
+    const ids = (...i: number[]) => i.map((x) => ms[x].id)
+    const v = acc({ id: 'v', match: { ibans: [GB] } })
+
+    it('son el mismo destino', () => {
+      const found = destinations(ms, [banco], cats)
+      expect(found.map((d) => d.ids)).toEqual([ids(0, 1, 5, 6, 7, 8), ids(2), ids(4), ids(9)].sort((a, b) => b.length - a.length))
+      expect(found[0]).toMatchObject({ key: GB, iban: GB, words: undefined, net: -187, last: '2027-01-05' })
+    })
+
+    it('y van a la misma cuenta; si se le quita el IBAN, se sueltan también', () => {
+      const links = findLinks(ms, [banco, v], ['sin'])
+      expect(links.filter((l) => l.guess).map((l) => l.id)).toEqual(ids(0, 1))
+      expect(links.filter((l) => !l.guess).map((l) => l.id)).toEqual(ids(5, 6, 7, 8))
+      const linked = ms.map((m) => {
+        const l = links.find((x) => x.id === m.id)
+        return l ? { ...m, peerAccountId: 'v', peerGuess: l.guess || undefined } : m
+      })
+      expect(lostLinks(linked, [banco, { ...v, match: undefined }], v)).toEqual(ids(0, 1, 5, 6, 7, 8))
+      expect(lostLinks(linked, [banco, v], v)).toEqual([])
+    })
+
+    it('los de una cuenta conectada no son de una que falte', () => {
+      const mine = mv('2026-05-01', -30, 'Recarga Trinco')
+      const known = mv('2027-01-08', -30, 'Recarga Trinco', to(DE))
+      expect(destinations([mine, known], [banco, otro], cats)).toEqual([])
+    })
+  })
+
   it('con lo que propone se reconocen los mismos', () => {
     const ms = ['To Ana Gil', 'Transferencia Ana Gil 0012345', 'Hucha Norte 2027'].map((c) => mv('2027-01-02', -20, c))
     for (const d of destinations(ms, [banco], cats)) {
