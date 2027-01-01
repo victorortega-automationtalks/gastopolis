@@ -97,7 +97,11 @@ final class GastopolisUITests: XCTestCase {
 
     /// Si la app está vacía, carga los datos de ejemplo.
     private func loadSample() {
-        if button("Ver con datos de ejemplo").waitForExistence(timeout: 15) { button("Ver con datos de ejemplo").tap() }
+        let start = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH 'Ver con datos de ejemplo' OR label BEGINSWITH 'Llevas gastado'")).firstMatch
+        // En un simulador recién encendido, la primera vez pasan más de 20 segundos hasta que pinta la web.
+        XCTAssert(start.waitForExistence(timeout: 120), app.debugDescription)
+        if start.label.hasPrefix("Ver") { start.tap() }
         waitFor(text("Llevas gastado"))
     }
 
