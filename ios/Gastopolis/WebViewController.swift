@@ -41,6 +41,12 @@ final class WebViewController: UIViewController {
         webView.load(URLRequest(url: BundledSite.home))
     }
 
+    /// Lo que el iPhone saca por encima (compartir, elegir un archivo, avisos) va del color de la app, no del iPhone.
+    override func present(_ viewControllerToPresent: UIViewController, animated flag: Bool, completion: (() -> Void)? = nil) {
+        viewControllerToPresent.overrideUserInterfaceStyle = isLight ? .light : .dark
+        super.present(viewControllerToPresent, animated: flag, completion: completion)
+    }
+
     /// El fondo y la barra de estado siguen al tema elegido en la app (`theme-color`), no al del iPhone.
     private func followTheme() {
         let color = webView.themeColor ?? UIColor(named: "LaunchBackground")
