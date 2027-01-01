@@ -38,6 +38,8 @@ final class FileSharing: NSObject, WKScriptMessageHandlerWithReply {
                 pending = nil
             }
             let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+            // Del color de la app, no del iPhone.
+            sheet.overrideUserInterfaceStyle = presenter.preferredStatusBarStyle == .lightContent ? .dark : .light
             sheet.completionWithItemsHandler = { activity, completed, _, _ in
                 if completed || activity == nil { return finish(completed) }
                 // Se ha cancelado una opción (p. ej. «Guardar en Archivos») y la hoja sigue abierta: aún no hay respuesta.

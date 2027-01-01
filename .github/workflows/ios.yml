@@ -41,26 +41,25 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Encender un iPhone en español (va a su ritmo mientras se compila la web)
+      - name: Encender un iPhone en español (va a su ritmo mientras se compila todo)
         run: |
-          id=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name == "iPhone 17")] | last.udid')
-          echo "IPHONE=$id" >> "$GITHUB_ENV"
-          nohup bash -c "
+          nohup bash -ec '
+            id=$(xcrun simctl list devices available --json | jq -r "[.devices | to_entries[] | select(.key | contains(\"iOS\")) | .value[] | select(.name == \"iPhone 17\")] | last.udid")
             xcrun simctl bootstatus $id -b
-            xcrun simctl spawn $id defaults write 'Apple Global Domain' AppleLanguages -array es-ES
-            xcrun simctl spawn $id defaults write 'Apple Global Domain' AppleLocale -string es_ES
+            xcrun simctl spawn $id defaults write "Apple Global Domain" AppleLanguages -array es-ES
+            xcrun simctl spawn $id defaults write "Apple Global Domain" AppleLocale -string es_ES
             xcrun simctl shutdown $id
             xcrun simctl bootstatus $id -b
-            echo LISTO
-          " > "$RUNNER_TEMP/iphone.log" 2>&1 &
+            echo $id > "$RUNNER_TEMP/iphone"
+          ' > "$RUNNER_TEMP/iphone.log" 2>&1 &
       - run: npm ci
       - run: npm run build
       - name: Compilar
-        run: xcodebuild build-for-testing -project ios/Gastopolis.xcodeproj -scheme Gastopolis -destination "id=$IPHONE" -derivedDataPath ios/build/derived -quiet
+        run: xcodebuild build-for-testing -project ios/Gastopolis.xcodeproj -scheme Gastopolis -destination "generic/platform=iOS Simulator" -derivedDataPath ios/build/derived -quiet
       - name: Probar la app
         run: |
-          until grep -q LISTO "$RUNNER_TEMP/iphone.log"; do sleep 2; done
-          xcodebuild test-without-building -project ios/Gastopolis.xcodeproj -scheme Gastopolis -destination "id=$IPHONE" \
+          until [ -s "$RUNNER_TEMP/iphone" ]; do sleep 2; done
+          xcodebuild test-without-building -project ios/Gastopolis.xcodeproj -scheme Gastopolis -destination "id=$(cat "$RUNNER_TEMP/iphone")" \
             -derivedDataPath ios/build/derived -resultBundlePath ios/build/pruebas.xcresult
       - name: Sacar las capturas
         if: ${{ !cancelled() }}

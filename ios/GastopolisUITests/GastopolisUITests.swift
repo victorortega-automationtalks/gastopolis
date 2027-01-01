@@ -1,100 +1,126 @@
 import XCTest
 
-/// La app de verdad en un iPhone simulado, de principio a fin: arranca sin nada alrededor, los datos siguen ahí al
-/// cerrarla, y una copia cifrada sale por la hoja de compartir y vuelve a entrar.
+/// La app de verdad en un iPhone simulado, en español. Cada prueba deja sus capturas.
 @MainActor
 final class GastopolisUITests: XCTestCase {
     private let app = XCUIApplication()
+    private let password = "clave de prueba"
+    /// «Guardar en Archivos», en la hoja de compartir.
+    private var saveToFiles: XCUIElement { app.cells["Guardar en Archivos"] }
+    /// La barra de arriba de Archivos, al guardar y al elegir.
+    private var files: XCUIElement { app.navigationBars["FullDocumentManagerViewControllerNavigationBar"] }
 
     override func setUp() {
         continueAfterFailure = false
     }
 
+    /// Los datos siguen ahí al cerrarla, y una copia cifrada sale a Archivos y vuelve a entrar, como al estrenar un iPhone.
     func testLosDatosSeQuedanYLaCopiaVaYVuelve() {
         app.launch()
-        tap(button("Ver con datos de ejemplo"))
-        XCTAssert(text("Llevas gastado").waitForExistence(timeout: 20), app.debugDescription)
+        loadSample()
         snapshot("1 Inicio")
-
         tap(button("Explorar"))
-        XCTAssert(button("Ciudad").waitForExistence(timeout: 20), app.debugDescription)
-        sleep(6)
-        snapshot("2 Ciudad en 3D")
+        waitFor(button("Ciudad"))
+        sleep(6) // Lo que tarda en levantarse la ciudad.
+        snapshot("2 Ciudad")
 
-        // Cerrada del todo y abierta otra vez: sigue todo.
         app.terminate()
-        let start = Date()
         app.launch()
-        XCTAssert(text("Llevas gastado").waitForExistence(timeout: 20), app.debugDescription)
-        print("RESULTADO segundo arranque \(Date().timeIntervalSince(start)) s")
+        waitFor(text("Llevas gastado"))
 
         askForCopy()
-        XCTAssert(any("Guardar en Archivos").waitForExistence(timeout: 30), app.debugDescription)
-        sleep(2)
-        snapshot("4 Hoja de compartir")
-        print("ARBOL compartir\n\(app.debugDescription)")
-        any("Guardar en Archivos").tap()
-        sleep(4)
-        snapshot("5 Guardar en Archivos")
-        print("ARBOL guardar\n\(app.debugDescription)")
-        tap(inFront("Guardar"))
-        XCTAssert(text("Copia cifrada lista").waitForExistence(timeout: 20), app.debugDescription)
-        let saved = text("Copia cifrada lista").label
-        snapshot("6 Copia lista")
+        snapshot("3 Hoja de compartir")
+        tap(saveToFiles)
+        tap(files.buttons["Guardar"])
+        waitFor(text("Copia cifrada lista"))
+        let count = text("Copia cifrada lista").label.replacingOccurrences(of: "Copia cifrada lista: ", with: "")
+        snapshot("4 Copia guardada")
 
         tap(button("Quitar datos de ejemplo"))
-        XCTAssert(button("Cargar datos de ejemplo").waitForExistence(timeout: 20), app.debugDescription)
-
-        // Como el primer día en un iPhone nuevo: desde la bienvenida.
+        waitFor(button("Cargar datos de ejemplo"))
         tap(button("Inicio"))
-        XCTAssert(button("Empezar en blanco").waitForExistence(timeout: 20), app.debugDescription)
+        waitFor(button("Empezar en blanco"))
         app.swipeUp()
+        snapshot("5 Bienvenida")
         tap(button("Restaurar copia"))
-        sleep(4)
-        snapshot("7 Elegir la copia")
-        print("ARBOL elegir\n\(app.debugDescription)")
-        tap(any("gastopolis-copia-cifrada"))
-        type("clave de prueba", in: app.secureTextFields.firstMatch)
-        tap(inFront("Restaurar"))
-        XCTAssert(text("Copia restaurada").waitForExistence(timeout: 30), app.debugDescription)
-        print("RESULTADO \(saved) | \(text("Copia restaurada").label)")
-        snapshot("8 Copia restaurada")
+        tap(app.tabBars["DOC.browsingModeTabBar"].buttons["Explorar"])
+        let copy = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'gastopolis-copia-cifrada'")).firstMatch
+        if !copy.waitForExistence(timeout: 10) {
+            tap(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'En mi iPhone'")).firstMatch)
+        }
+        snapshot("6 Elegir la copia")
+        tap(copy)
+        type(password, in: app.secureTextFields.firstMatch)
+        tap(app.buttons["Restaurar"])
+        waitFor(text("Copia restaurada: \(count)"))
+        waitFor(text("Llevas gastado"))
+        snapshot("7 Copia restaurada")
     }
 
-    /// Cancelar, dentro de «Guardar en Archivos» o en la propia hoja, no deja nada a medias: se puede volver a guardar.
+    /// Cancelar, dentro de Archivos o en la propia hoja, no deja nada a medias: se puede volver a guardar.
     func testSePuedeCancelarYVolverAGuardar() {
         app.launch()
         askForCopy()
-        tap(any("Guardar en Archivos"))
-        sleep(4)
-        print("ARBOL cancelar\n\(app.debugDescription)")
-        tap(inFront("Cancelar", "Cerrar"))
-        sleep(3)
-        snapshot("9 Tras cancelar en Archivos")
-        print("ARBOL cancelado\n\(app.debugDescription)")
-        print("RESULTADO la hoja sigue abierta \(any("Guardar en Archivos").exists)")
-        if any("Guardar en Archivos").exists { tap(inFront("Cerrar", "Cancelar")) }
-        XCTAssert(button("Guardar cifrada").waitForExistence(timeout: 20), app.debugDescription)
+        tap(saveToFiles)
+        // Archivos se abre en una carpeta; la «X» está un nivel más arriba.
+        waitFor(files.buttons["Guardar"])
+        tap(files.buttons["BackButton"])
+        tap(files.buttons["Cancelar"])
+        XCTAssert(files.waitForNonExistence(timeout: 20), app.debugDescription)
+        snapshot("8 Tras cancelar en Archivos")
+        if saveToFiles.exists { closeSheet() }
+        waitFor(button("Guardar cifrada"))
         XCTAssert(button("Guardar cifrada").isEnabled, app.debugDescription)
-        snapshot("10 Tras cerrar la hoja")
+        tap(button("Guardar cifrada"))
+        waitFor(saveToFiles)
+    }
+
+    /// Los informes salen en PDF, y la barra de estado sigue al tema claro.
+    func testInformeEnPDFYTemaClaro() {
+        app.launch()
+        loadSample()
+        open("Informes")
+        tap(button("Descargar PDF"))
+        waitFor(saveToFiles)
+        snapshot("9 Informe en PDF")
+        closeSheet()
+        waitFor(button("Descargar PDF"))
+
+        open("Ajustes")
+        tap(button("Polar"))
+        tap(button("Inicio"))
+        waitFor(text("Llevas gastado"))
+        snapshot("10 Tema claro")
+        open("Ajustes")
+        tap(button("Neón"))
+    }
+
+    /// Si la app está vacía, carga los datos de ejemplo.
+    private func loadSample() {
+        if button("Ver con datos de ejemplo").waitForExistence(timeout: 15) { button("Ver con datos de ejemplo").tap() }
+        waitFor(text("Llevas gastado"))
     }
 
     /// Ajustes → «Hacer copia» con contraseña, hasta que sale la hoja de compartir.
     private func askForCopy() {
-        tap(app.buttons.matching(NSPredicate(format: "label == 'Más' OR label BEGINSWITH 'Más,'")).firstMatch)
-        tap(button("Ajustes"))
+        open("Ajustes")
         tap(button("Hacer copia"))
-        type("clave de prueba", in: app.secureTextFields.element(boundBy: 0))
-        type("clave de prueba", in: app.secureTextFields.element(boundBy: 1))
-        snapshot("3 Copia con contraseña")
+        type(password, in: app.secureTextFields.element(boundBy: 0))
+        type(password, in: app.secureTextFields.element(boundBy: 1))
         tap(button("Guardar cifrada"))
+        waitFor(saveToFiles)
     }
 
-    /// El botón de lo que está delante: la web de detrás puede tener otro con el mismo nombre.
-    private func inFront(_ names: String...) -> XCUIElement {
-        let matches = app.buttons.matching(NSPredicate(format: "label IN %@", names))
-        XCTAssert(matches.firstMatch.waitForExistence(timeout: 20), "No aparece \(names)\n\(app.debugDescription)")
-        return matches.element(boundBy: matches.count - 1)
+    /// Una pantalla del menú «Más» (que puede llevar detrás cuántos hay sin clasificar).
+    private func open(_ screen: String) {
+        tap(app.buttons.matching(NSPredicate(format: "label == 'Más' OR label BEGINSWITH 'Más,'")).firstMatch)
+        tap(button(screen))
+    }
+
+    /// La hoja de compartir se cierra tocando fuera.
+    private func closeSheet() {
+        app.otherElements["PopoverDismissRegion"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        XCTAssert(saveToFiles.waitForNonExistence(timeout: 20), app.debugDescription)
     }
 
     private func button(_ name: String) -> XCUIElement {
@@ -105,12 +131,12 @@ final class GastopolisUITests: XCTestCase {
         app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
     }
 
-    private func any(_ name: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+    private func waitFor(_ element: XCUIElement) {
+        XCTAssert(element.waitForExistence(timeout: 30), "No aparece \(element)\n\(app.debugDescription)")
     }
 
     private func tap(_ element: XCUIElement) {
-        XCTAssert(element.waitForExistence(timeout: 20), "No aparece \(element)\n\(app.debugDescription)")
+        waitFor(element)
         element.tap()
     }
 
