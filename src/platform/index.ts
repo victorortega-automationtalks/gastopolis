@@ -80,6 +80,30 @@ export async function requestPersistentStorage(): Promise<void> {
   }
 }
 
+/**
+ * Copia un texto al portapapeles. El de siempre solo existe en direcciones «seguras», y la propia de la app de iPhone no
+ * cuenta como tal: ahí, a la antigua.
+ */
+export async function copyText(text: string): Promise<boolean> {
+  if (navigator.clipboard)
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // Sin permiso: a la antigua.
+    }
+  const el = document.createElement('textarea')
+  el.value = text
+  el.readOnly = true
+  el.style.cssText = 'position:fixed;opacity:0'
+  document.body.append(el)
+  el.select()
+  el.setSelectionRange(0, text.length)
+  const ok = document.execCommand('copy')
+  el.remove()
+  return ok
+}
+
 /** Fecha y hora para nombres de archivo: 20261018-1945. */
 export function stamp(): string {
   const d = new Date()

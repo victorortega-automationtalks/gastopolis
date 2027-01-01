@@ -1,12 +1,15 @@
 import { isPersonal } from './autocat'
 import { groupKey } from './classify'
-import type { Movement } from './types'
+import { normalizeKey } from '../lib/text'
+import type { Category, Movement } from './types'
 
 /** Días tras una compra en los que un ingreso del mismo importe y comercio se toma por su devolución. */
 export const REFUND_DAYS = 90
 
 /** Categoría (de traspaso) donde quedan la compra y su devolución: se anulan, no cuentan como gasto ni como ingreso. */
 export const REFUND_CATEGORY = 'Compras devueltas'
+export const isRefundCategory = (c: Pick<Category, 'name' | 'kind'> | undefined) =>
+  c?.kind === 'transfer' && normalizeKey(c.name) === normalizeKey(REFUND_CATEGORY)
 
 const DAY = 86_400_000
 const ms = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10))
@@ -43,4 +46,11 @@ export function refundPairs(movements: Pick<Movement, 'id' | 'date' | 'amount' |
     out.push([match.id, inc.id])
   }
   return out
+}
+
+/** La devolución de una compra, o la compra de una devolución, cuando las dos están ya en «Compras devueltas». */
+export function refundOf(m: Movement, movements: Movement[]): Movement | undefined {
+  const same = movements.filter((x) => x.categoryId === m.categoryId && Math.abs(Math.abs(x.amount) - Math.abs(m.amount)) < 0.005)
+  const pair = refundPairs(same.map((x) => ({ ...x, kind: x.amount < 0 ? 'expense' : 'income' }))).find((p) => p.includes(m.id))
+  return pair && same.find((x) => x.id !== m.id && pair.includes(x.id))
 }

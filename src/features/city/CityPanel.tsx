@@ -1,6 +1,6 @@
 import { shownDate } from '../../model/payday'
 import clsx from 'clsx'
-import { ArrowUpLeft, ChevronRight, LogIn, Pencil } from 'lucide-react'
+import { ArrowUpLeft, ChevronRight, LogIn } from 'lucide-react'
 import { useMemo } from 'react'
 import { useCategoryMap, useSettings } from '../../data/hooks'
 import { withAlpha } from '../../lib/color'
@@ -60,7 +60,7 @@ export function CityPanel({
 }) {
   const settings = useSettings()
   const catMap = useCategoryMap()
-  const editMovement = useUI((s) => s.editMovement)
+  const openMovement = useUI((s) => s.openMovement)
   const series = useMemo(() => monthlySeries(node), [node])
   const recent = useMemo(
     () =>
@@ -93,8 +93,8 @@ export function CityPanel({
         </div>
         <CategoryChip category={catMap.get(m.categoryId)} />
         {m.notes && <p className="text-sm text-ink-muted">{m.notes}</p>}
-        <Button onClick={() => editMovement(m.id)}>
-          <Pencil size={14} /> Editar movimiento
+        <Button onClick={() => openMovement(m.id)}>
+          Ver la ficha <ChevronRight size={14} />
         </Button>
       </div>
     )
@@ -160,7 +160,7 @@ export function CityPanel({
                   onMouseEnter={() => onHover(c.id)}
                   onMouseLeave={() => onHover(null)}
                   // En la lista, un clic navega: entra en el bloque o abre el movimiento. Seleccionar es cosa de la escena.
-                  onClick={() => (c.children?.length ? onEnter(c) : c.movement && editMovement(c.movement.id))}
+                  onClick={() => (c.children?.length ? onEnter(c) : c.movement && openMovement(c.movement.id))}
                   className={clsx(
                     'group relative flex w-full items-center gap-2 overflow-hidden rounded-md px-2 py-1.5 text-left text-sm transition',
                     hoveredId === c.id ? 'bg-surface-2' : 'hover:bg-surface-2',
@@ -190,7 +190,7 @@ export function CityPanel({
         <ul className="divide-y divide-line">
           {recent.map((m) => (
             <li key={m.id}>
-              <button onClick={() => editMovement(m.id)} className="flex w-full items-center gap-2 py-1.5 text-left text-sm hover:text-ink">
+              <button onClick={() => openMovement(m.id)} className="flex w-full items-center gap-2 py-1.5 text-left text-sm hover:text-ink">
                 <span className="num w-16 shrink-0 text-xs text-ink-faint">{fmtDate(shownDate(m), false)}</span>
                 <span className="min-w-0 flex-1 truncate text-ink-muted">{m.concept}</span>
                 <Money value={m.amount} kind={m.kind} className="text-xs" />

@@ -1,6 +1,7 @@
 import { normalizeKey } from '../lib/text'
 import { fineMatcher, searchMatcher } from './fineFilter'
-import { inPeriod, NEW_DAYS, NO_ACCOUNT, resolvePeriod, type Filters } from './period'
+import { outflow, ownerOf, seenFrom } from './accounts'
+import { inPeriod, NEW_DAYS, resolvePeriod, type Filters } from './period'
 import type { Category, ISODate, Kind, Movement } from './types'
 
 /** Ids de una categoría y todas sus descendientes. */
@@ -40,17 +41,17 @@ export function applyFilters(movements: Movement[], filters: Filters, categories
     (origin === 'manual' && m.source === 'manual') ||
     (origin === 'import' && (m.source === 'import' || m.source === 'sample')) ||
     (origin === 'new' && m.source === 'bank' && m.createdAt >= fresh)
-  return movements.filter(
-    (m) =>
-      kinds.has(m.kind) &&
-      inPeriod(m.date, range) &&
-      (!cats || cats.has(m.categoryId)) &&
-      !without?.has(m.categoryId) &&
-      (!accounts || accounts.has(m.accountId ?? NO_ACCOUNT)) &&
-      fromOrigin(m) &&
-      (!fine || fine(m)) &&
-      (!found || found(m)),
-  )
+  const fits = (m: Movement) =>
+    kinds.has(m.kind) &&
+    inPeriod(m.date, range) &&
+    (!cats || cats.has(m.categoryId)) &&
+    !without?.has(m.categoryId) &&
+    (!accounts || accounts.has(ownerOf(m))) &&
+    fromOrigin(m) &&
+    (!fine || fine(m)) &&
+    (!found || found(m))
+  // Un traspaso a una cuenta virtual, mirando solo esa cuenta, es dinero que entra.
+  return accounts ? movements.map((m) => seenFrom(m, accounts)).filter(fits) : movements.filter(fits)
 }
 
 export interface Totals {
@@ -73,7 +74,7 @@ export function totals(movements: Movement[]): Totals {
   for (const m of movements) {
     if (m.kind === 'income') income += m.amount
     else if (m.kind === 'expense') expense -= m.amount
-    else transfer += m.amount
+    else transfer -= outflow(m)
   }
   const net = income - expense
   return { income, expense, transfer, net, savingsRate: income > 0 ? net / income : null, count: movements.length }

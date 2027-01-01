@@ -4,11 +4,13 @@ import { refreshCategoryColors } from './data/repo'
 import { CategoriesScreen } from './features/categories/CategoriesScreen'
 import { ImportWizard } from './features/import/ImportWizard'
 import { MovementForm } from './features/movements/MovementForm'
+import { MovementSheet } from './features/movements/MovementSheet'
 import { MovementsScreen } from './features/movements/MovementsScreen'
 import { ComingSoon } from './features/placeholder/ComingSoon'
 import { SettingsScreen } from './features/settings/SettingsScreen'
 import { useUI, type Route } from './store/ui'
 import { useBankAutoSync } from './features/accounts/useBankAutoSync'
+import { useSettle } from './features/accounts/useSettle'
 import { AppShell } from './ui/AppShell'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 import { CURRENT_PHASE, navItem } from './ui/nav'
@@ -138,9 +140,15 @@ function Screen({ route }: { route: Route }) {
   }
 }
 
+/** Lo que va solo por detrás. Aparte, para que cada movimiento que llega no vuelva a pintar la app entera. */
+function Background() {
+  useBankAutoSync()
+  useSettle()
+  return null
+}
+
 export default function App() {
   useTheme()
-  useBankAutoSync()
   useEffect(() => void refreshCategoryColors(), [])
   const route = useUI((s) => s.route)
   return (
@@ -150,7 +158,9 @@ export default function App() {
           <Screen route={route} />
         </ErrorBoundary>
       </AppShell>
+      <Background />
       <ImportWizard />
+      <MovementSheet />
       <MovementForm />
     </>
   )

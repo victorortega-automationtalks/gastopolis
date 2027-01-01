@@ -29,7 +29,7 @@ export function CityScreen() {
   const settings = useSettings()
   const filters = useUI((s) => s.filters)
   const resetFilters = useUI((s) => s.resetFilters)
-  const editMovement = useUI((s) => s.editMovement)
+  const openMovement = useUI((s) => s.openMovement)
   const modalOpen = useUI((s) => s.editing !== null || s.importOpen)
   const city = useCity()
   const quality = useQuality()
@@ -72,7 +72,7 @@ export function CityScreen() {
   const enter = useCallback(
     (node: CityNode) => {
       if (!node.children?.length) {
-        if (node.movement) editMovement(node.movement.id)
+        if (node.movement) openMovement(node.movement.id)
         return
       }
       // Donde ha vuelto más de lo que salió no hay edificios: su detalle, en el panel.
@@ -82,7 +82,7 @@ export function CityScreen() {
       for (let n: CityNode | null = node; n && n.id !== view.id; n = findParent(view, n.id)) chain.unshift(n.id)
       city.setPath([...trail.slice(1).map((n) => n.id), ...chain])
     },
-    [city, trail, view, editMovement],
+    [city, trail, view, openMovement],
   )
   const up = useCallback(() => city.setPath(trail.slice(1, -1).map((n) => n.id)), [city, trail])
 
@@ -188,7 +188,7 @@ export function CityScreen() {
           </div>
         ) : (
           <div className="min-h-0 flex-1 pb-16 md:pb-0">
-            <DirStatView root={root} view={view} onZoom={enter} onOpenMovement={editMovement} />
+            <DirStatView root={root} view={view} onZoom={enter} onOpenMovement={openMovement} />
           </div>
         )}
       </div>

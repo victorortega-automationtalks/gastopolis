@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie'
+import { withBalanceDate } from '../model/accounts'
 import type {
   Account,
   BankSecret,
@@ -47,6 +48,18 @@ export class GastopolisDB extends Dexie {
     this.version(4).stores({ accounts: 'id, order', secrets: 'id' })
     // v5: historial de Clasificar.
     this.version(5).stores({ classified: 'id, at' })
+    // v6: las cuentas sin banco dicen desde cuándo cuenta su saldo. Hasta ahora no había traspasos con ellas que sumar.
+    this.version(6)
+      .stores({})
+      .upgrade((tx) => {
+        const now = Date.now()
+        return tx
+          .table<Account>('accounts')
+          .toCollection()
+          .modify((a, ref) => {
+            ref.value = withBalanceDate(a, now)
+          })
+      })
   }
 }
 

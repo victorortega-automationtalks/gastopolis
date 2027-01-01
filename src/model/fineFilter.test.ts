@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { applyFilters } from './aggregate'
-import { fineChips, fineCount, type FineFilters } from './fineFilter'
+import { fineChips, fineCount, payOptions, type FineFilters } from './fineFilter'
 import { foundElsewhere, searchEverywhere } from './movementList'
 import { DEFAULT_FILTERS, type Filters } from './period'
 import type { Category, Movement } from './types'
@@ -128,5 +128,51 @@ describe('búsqueda de la barra', () => {
     expect(found(ms, '12,50')).toEqual(['a'])
     expect(found(ms, '12')).toEqual(['a', 'b'])
     expect(found(ms, '1.250 €')).toEqual(['c'])
+  })
+  it('y el importe puede ir con las palabras', () => {
+    expect(found(ms, 'zurba 12,50')).toEqual(['a'])
+    expect(found(ms, '12 € cena')).toEqual(['b'])
+    expect(found(ms, 'zurba 12,40')).toEqual([])
+    expect(found(ms, 'plimo 12')).toEqual([])
+  })
+})
+
+describe('con los datos del banco', () => {
+  // IBAN de ejemplo del registro de SWIFT: no son de nadie.
+  const ms = [
+    mv('a', '2026-10-05', -12.5, 'Inv Gestzurba', {
+      details: { mcc: '5812', card: '1234', peer: { place: 'Zurbalejos', country: 'GB' }, original: { currency: 'GBP' }, reference: 'REF-778899' },
+    }),
+    mv('b', '2026-10-06', -45, 'Alquiler', { details: { op: { code: 'ICDT' }, peer: { name: 'Eva Gil', account: 'ES9121000418450200051332' } } }),
+    mv('c', '2026-10-07', -45, 'Recibo Quelo', { details: { card: '9876' } }),
+    mv('d', '2026-10-08', -30, 'Bizum a Eva'),
+    mv('e', '2026-10-09', -3, 'Plimo'),
+  ]
+
+  it('se filtra por cómo se pagó y con qué tarjeta', () => {
+    expect(payOptions(ms)).toEqual({ ways: ['card', 'transfer', 'bill', 'bizum'], cards: ['1234', '9876'] })
+    expect(ids(ms, { ways: ['transfer', 'bizum'] })).toEqual(['b', 'd'])
+    expect(ids(ms, { cards: ['1234'] })).toEqual(['a'])
+    expect(ids(ms, { ways: [] })).toHaveLength(5)
+    const f: FineFilters = { ways: ['card', 'bill'], cards: ['9876'] }
+    expect(fineChips(f, String, String).map((c) => c.label)).toEqual(['Tarjeta', 'Recibo domiciliado', '•••• 9876'])
+    expect(fineChips(f, String, String)[0].clear).toEqual({ ways: ['bill'] })
+    expect(fineCount(f)).toBe(3)
+  })
+
+  it('la búsqueda mira también su ficha: quién, qué vende, dónde, su cuenta, la tarjeta y la referencia', () => {
+    expect(found(ms, 'restaurante zurbalejos')).toEqual(['a'])
+    expect(found(ms, 'reino unido')).toEqual(['a'])
+    expect(found(ms, 'gbp')).toEqual(['a'])
+    expect(found(ms, 'eva gil')).toEqual(['b'])
+    expect(found(ms, 'caixabank')).toEqual(['b'])
+    expect(found(ms, 'ES91 2100 0418 4502 0005 1332')).toEqual(['b'])
+    expect(found(ms, 'es9121000418')).toEqual(['b'])
+    expect(found(ms, '9876')).toEqual(['c'])
+    expect(found(ms, '778899')).toEqual(['a'])
+    // «45» es un importe: no se busca dentro de los números de cuenta (ese IBAN lo lleva, pero aquí vale por lo que costó).
+    expect(found(ms, '45')).toEqual(['b', 'c'])
+    expect(found(ms, '13')).toEqual([])
+    expect(found(ms, 'compras zurba')).toEqual(['a'])
   })
 })

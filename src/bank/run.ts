@@ -1,5 +1,5 @@
 import { db } from '../data/db'
-import { applyBankSync, bankFallbacks, createAccount, ensureAutoCategory, markRefunds, updateBankLink } from '../data/repo'
+import { applyBankSync, bankFallbacks, createAccount, ensureAutoCategory, markRefunds, settleAccounts, updateBankLink } from '../data/repo'
 import { errorMessage } from '../lib/errors'
 import { newId } from '../lib/id'
 import { autoContext } from '../model/autocat'
@@ -7,17 +7,23 @@ import { isoOf } from '../model/period'
 import { refundPairs, REFUND_DAYS } from '../model/refunds'
 import { compileRules } from '../model/rules'
 import type { BankLink, BankSecret, Movement } from '../model/types'
+import { bankIbans, findLinks } from '../model/virtual'
 import { bankAuthWindow, bankRequest, bankSupported, openExternal } from '../platform'
-import { ebClient, EbError, parseCallback, type Aspsp, type EbClient, type EbSession, type EbTransport } from './enablebanking'
+import { accountInfo } from './details'
+import { ebClient, EbError, parseCallback, type Aspsp, type EbClient, type EbSession, type EbTransaction, type EbTransport } from './enablebanking'
 import {
   consentLimit,
   consentUntil,
+  detailsFrom,
   fetchRange,
+  fit,
   internalTransfers,
   isDue,
   manualSync,
-  reconcile,
+  maskIban,
+  pendingOf,
   toDrafts,
+  toMovements,
   type Categorizer,
   type OfferedAccount,
   wantedAuto,
@@ -70,12 +76,34 @@ export interface SyncOutcome {
   added: number
   linked: number
   transfers: number
+  /** Traspasos con una cuenta virtual, que se han asociado a ella. */
+  virtual?: number
   /** Compras que han resultado devueltas (compra y devolución se anulan). */
   refunds?: number
   error?: string
 }
 
 const busy = new Set<string>()
+
+/** Lo que dice el banco de la cuenta. Se pregunta una vez; si no lo sabe, no se insiste. */
+async function told(client: EbClient, bank: BankLink): Promise<Partial<BankLink>> {
+  if (bank.info) return {}
+  try {
+    const { iban, ...info } = accountInfo(await client.details(bank.accountUid))
+    return { info, ...(iban ? { iban, ibanMasked: maskIban(iban) } : {}) }
+  } catch (e) {
+    return e instanceof EbError && !e.expired && e.status >= 400 && e.status < 429 ? { info: {} } : {}
+  }
+}
+
+/** Los movimientos desde `range`; la primera vez que se completan los datos, desde antes si el banco deja. */
+async function read(client: EbClient, uid: string, range: { dateFrom: string; dateTo: string }, wide?: string): Promise<EbTransaction[]> {
+  if (!wide) return client.transactions(uid, range)
+  return client.transactions(uid, { ...range, dateFrom: wide }).catch((e: unknown) => {
+    if (e instanceof EbError && (e.expired || e.status === 429)) throw e
+    return client.transactions(uid, range)
+  })
+}
 
 /**
  * Trae lo nuevo de una cuenta: solo desde unos días antes de lo último traído. `manual`: la ha pedido el usuario; se
@@ -93,47 +121,70 @@ export async function syncAccount(accountId: string, opts: { manual?: boolean } 
     const client = await bankClient()
     const today = isoOf(new Date())
     const range = fetchRange(account.bank, today)
-    const txs = await client.transactions(account.bank.accountUid, range)
+    const wide = detailsFrom(account.bank, today)
+    const info = await told(client, account.bank)
+    const txs = await read(client, account.bank.accountUid, range, wide)
     const balance = await client.balance(account.bank.accountUid).catch(() => undefined)
     const fallback = await bankFallbacks()
-    const drafts = toDrafts(txs)
     const [existing, categories, rules, accounts] = await Promise.all([
       db.movements.toArray(),
       db.categories.toArray(),
       db.rules.toArray(),
-      db.accounts.toArray(),
+      db.accounts.toArray().then((all) => all.map((a) => (a.id === accountId && a.bank ? { ...a, bank: { ...a.bank, ...info } } : a))),
     ])
+    const drafts = toDrafts(txs, bankIbans(accounts))
     const history = [...existing].sort((a, b) => (a.date < b.date ? 1 : -1))
     // Clasificación automática para lo que tus reglas y tu historial no resuelven: pistas de todo lo que hay (tu
-    // nombre, quién te paga) y solo se crean las categorías que de verdad se van a usar.
-    const ctx = autoContext([...existing, ...drafts])
+    // nombre, tus cuentas, quién te paga) y solo se crean las categorías que de verdad se van a usar.
+    const ctx = autoContext([...existing, ...drafts], accounts)
     const ids = new Map<string, string>()
     const base: Categorizer = { rules: compileRules(rules, categories), categories, history, fallback, auto: { ctx, ids } }
-    const have = new Set(existing.map((m) => m.externalId))
-    for (const d of drafts) {
-      const auto = have.has(d.externalId) ? undefined : wantedAuto(d, base)
+    // Lo de antes de lo que tocaba pedir solo completa lo que ya hay: lo que borraste entonces no vuelve.
+    const { fresh, ...plan } = fit(drafts, account, existing, accounts, wide ? range.dateFrom : undefined)
+    for (const d of fresh) {
+      const auto = wantedAuto(d, base)
       if (auto && !ids.has(auto.key)) ids.set(auto.key, await ensureAutoCategory(auto))
     }
-    const plan = reconcile(drafts, account, existing, accounts, ids.size ? { ...base, categories: await db.categories.toArray() } : base)
-    for (const m of plan.added) m.id = newId()
+    const incoming = toMovements(fresh, account, existing, ids.size ? { ...base, categories: await db.categories.toArray() } : base)
+    for (const m of incoming) m.id = newId()
+    const added = new Set(incoming.map((m) => m.id))
+    // Lo que ya estaba, con lo que se acaba de saber de ello (a qué cuenta iba, por ejemplo).
+    const learned = new Map<string, Partial<Movement>>([
+      ...plan.updated.map((u) => [u.id, u.patch] as const),
+      ...plan.linked.map(({ id, ...l }) => [id, { ...l, accountId }] as const),
+    ])
+    const all = [...existing.map((m) => ({ ...m, ...learned.get(m.id) })), ...incoming]
     // Traspasos entre cuentas propias: lo nuevo contra lo reciente de todas las cuentas del banco.
     const banks = new Set(accounts.filter((a) => a.bank).map((a) => a.id))
-    const added = new Set(plan.added.map((m) => m.id))
-    const recent: Movement[] = [...existing.filter((m) => m.accountId && banks.has(m.accountId) && m.date >= range.dateFrom), ...plan.added]
+    const recent = all.filter((m) => m.accountId && banks.has(m.accountId) && m.date >= range.dateFrom)
     const pairs = internalTransfers(recent, banks, ctx).filter(([a, b]) => added.has(a) || added.has(b))
+    const inPair = new Set(pairs.flat())
+    // Y con las que no traen los suyos.
+    const settled = all.map((m) => (inPair.has(m.id) ? { ...m, kind: 'transfer' as const } : m))
+    const links = findLinks(settled, accounts, [fallback.expense, fallback.income], new Set([...added, ...learned.keys()])).filter((l) => !inPair.has(l.id))
     await applyBankSync(
       account.id,
-      plan,
+      { added: incoming, ...plan },
       { pairs, categoryId: fallback.transfer },
-      { lastSyncAt: Date.now(), syncedThrough: range.dateTo, lastError: undefined, balance, ...manual },
+      { ...info, lastSyncAt: Date.now(), syncedThrough: range.dateTo, lastError: undefined, balance, pending: pendingOf(txs), detailed: true, ...manual },
+      links,
     )
     // Devoluciones: si lo que entra ahora es la devolución de una compra (o al revés), las dos se anulan.
     const since = new Date(Date.parse(range.dateFrom) - REFUND_DAYS * 86_400_000).toISOString().slice(0, 10)
-    const inPair = new Set(pairs.flat())
-    const window = [...existing.filter((m) => m.date >= since), ...plan.added].filter((m) => !inPair.has(m.id))
+    const isTransfer = new Set([...inPair, ...links.map((l) => l.id)])
+    const window = [...existing.filter((m) => m.date >= since), ...incoming].filter((m) => !isTransfer.has(m.id))
     const refunds = refundPairs(window).filter(([a, b]) => added.has(a) || added.has(b))
     await markRefunds(refunds)
-    return { account: account.name, added: plan.added.length, linked: plan.linked.length, transfers: pairs.length, refunds: refunds.length }
+    // Con los traspasos nuevos en su sitio, los intereses que tocaban ya salen bien.
+    await settleAccounts()
+    return {
+      account: account.name,
+      added: incoming.length,
+      linked: plan.linked.length,
+      transfers: pairs.length,
+      virtual: links.length,
+      refunds: refunds.length,
+    }
   } catch (e) {
     const expired = e instanceof EbError && e.expired
     await updateBankLink(accountId, { lastError: errorMessage(e), ...manual, ...(expired ? { validUntil: new Date().toISOString() } : {}) })
@@ -212,8 +263,10 @@ export async function authorize(aspsp: Aspsp, pasted: Promise<string>, handle: A
   return client.createSession(p.code)
 }
 
-/** Guarda las cuentas elegidas: crea las nuevas y, en las que ya había, renueva la sesión sin perder lo traído. */
-/** `syncFrom`: desde qué día traer en las cuentas nuevas (las que se renuevan conservan el suyo). */
+/**
+ * Guarda las cuentas elegidas: crea las nuevas y, en las que ya había, renueva la sesión sin perder lo traído.
+ * `syncFrom`: desde qué día traer en las cuentas nuevas (las que se renuevan conservan el suyo).
+ */
 export async function saveConnection(session: EbSession, chosen: (OfferedAccount & { label: string })[], syncFrom?: string): Promise<string[]> {
   const ids: string[] = []
   for (const a of chosen) {
@@ -222,7 +275,9 @@ export async function saveConnection(session: EbSession, chosen: (OfferedAccount
       aspsp: session.aspsp,
       accountUid: a.uid,
       identificationHash: a.identificationHash,
+      iban: a.iban,
       ibanMasked: a.ibanMasked,
+      info: a.info,
       currency: a.currency,
       sessionId: session.session_id,
       validUntil: session.access.valid_until,

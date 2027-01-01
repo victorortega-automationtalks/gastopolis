@@ -1,3 +1,4 @@
+import { outflow } from './accounts'
 import { weigh } from './aggregate'
 import { rootIndex } from './series'
 import type { Category, Movement } from './types'
@@ -60,8 +61,8 @@ export function moneyFlow(movements: Movement[], categories: Category[], opts: F
     const id = root(m.categoryId)
     if (m.kind === 'income') income.set(id, (income.get(id) ?? 0) + weigh(m))
     else if (m.kind === 'expense') expense.set(id, (expense.get(id) ?? 0) + weigh(m))
-    // Transferencia negativa = dinero apartado (destino); positiva = sacado de ahí (fuente).
-    else transfer.set(id, (transfer.get(id) ?? 0) - m.amount)
+    // Lo que se aparta es un destino; lo que vuelve de ahí, una fuente.
+    else transfer.set(id, (transfer.get(id) ?? 0) + outflow(m))
   }
 
   const node = (id: string, value: number, column: FlowNode['column'], kind: FlowNode['kind']): FlowNode => {

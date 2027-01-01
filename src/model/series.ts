@@ -1,3 +1,4 @@
+import { outflow } from './accounts'
 import { weigh } from './aggregate'
 import { monthKey } from './period'
 import type { Category, Kind, Movement } from './types'
@@ -115,7 +116,7 @@ export function monthlyTotals(movements: Movement[], months = monthsOf(movements
     const row = out[i]
     if (m.kind === 'income') row.income += m.amount
     else if (m.kind === 'expense') row.expense -= m.amount
-    else row.transfer += m.amount
+    else row.transfer -= outflow(m)
   }
   for (const r of out) r.net = r.income - r.expense
   return out

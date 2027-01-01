@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { refundPairs } from './refunds'
+import { refundOf, refundPairs } from './refunds'
+import type { Movement } from './types'
 
 let n = 0
 const mv = (concept: string, amount: number, date: string, kind = amount < 0 ? 'expense' : 'income') => ({
@@ -39,5 +40,14 @@ describe('compras devueltas', () => {
     const r2 = mv('Primark', 20, '2026-06-11')
     expect(refundPairs([a, b, r1, r2])).toHaveLength(2)
     expect(refundPairs([mv('PAGO BIZUM - cena', -30, '2026-06-01'), mv('INGRESO BIZUM - cena', 30, '2026-06-02')])).toEqual([])
+  })
+
+  it('ya anuladas, cada una lleva a la otra', () => {
+    const done = (concept: string, amount: number, date: string) => ({ ...mv(concept, amount, date, 'transfer'), categoryId: 'dev' }) as Movement
+    const [a, b] = [done('Primark', -20, '2026-06-01'), done('Primark', -20, '2026-06-05')]
+    const [r1, r2] = [done('Primark', 20, '2026-06-03'), done('Primark', 20, '2026-06-10')]
+    const all = [r2, b, r1, a, done('Zara', 20, '2026-06-10')]
+    expect([a, b, r1, r2].map((m) => refundOf(m, all)?.id)).toEqual([r1.id, r2.id, a.id, b.id])
+    expect(refundOf(all[4], all)).toBeUndefined()
   })
 })

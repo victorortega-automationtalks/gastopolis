@@ -7,6 +7,60 @@ export const KINDS: Kind[] = ['expense', 'income', 'transfer']
 /** Fecha local sin hora, `yyyy-mm-dd`. Se compara como texto. */
 export type ISODate = string
 
+/**
+ * Lo que el banco cuenta de un movimiento además de la fecha, el importe y el concepto. Cada banco manda lo suyo: aquí solo
+ * está lo que viene, y solo si añade algo. Se saca en `bank/details.ts` y se enseña en la ficha (`model/facts.ts`).
+ */
+export interface BankDetails {
+  /** Quien está al otro lado: quien cobra si sale dinero, quien paga si entra. */
+  peer?: {
+    name?: string
+    /** Su cuenta: el IBAN sin espacios u otro número. */
+    account?: string
+    /** Su banco, por su nombre o por su BIC. */
+    bank?: string
+    /** Dirección o población. */
+    place?: string
+    /** País, en dos letras. */
+    country?: string
+    /** NIF u otro identificador de la empresa. */
+    taxId?: string
+    /** Teléfono o correo de la empresa. */
+    contact?: string
+  }
+  /** Tipo de comercio (MCC, ISO 18245). */
+  mcc?: string
+  /** Qué operación es, según el banco: sus códigos ISO 20022 y su descripción. */
+  op?: { code?: string; sub?: string; text?: string }
+  /** Las últimas cifras de la tarjeta con la que se pagó. */
+  card?: string
+  /** Cuándo se hizo de verdad y su fecha valor, si no son la del apunte. */
+  madeOn?: ISODate
+  valueOn?: ISODate
+  /** Lo que quedó en la cuenta después. */
+  balance?: number
+  /** Referencia del pago. Con `mandate`, es la del recibo domiciliado: siempre la misma. */
+  reference?: string
+  mandate?: boolean
+  /** En la moneda en que se pagó, con su cambio. */
+  original?: { amount?: number; currency?: string; rate?: number }
+  /** El texto del banco, cuando el concepto lo has puesto tú (apuntado o importado antes de que llegara). */
+  text?: string
+  /** La nota que escribiste en la app del banco. */
+  note?: string
+}
+
+/** Un abono de intereses o una comisión que ha calculado la app en una cuenta virtual. Ver `model/yield.ts`. */
+export interface AutoPosting {
+  type: 'interest' | 'fee'
+  /** Desde qué día cuenta (hasta la víspera de su fecha). */
+  from: ISODate
+  /** Intereses: con qué tipo y qué retención, y lo que era antes de descontarla. */
+  rate?: number
+  tax?: number
+  gross?: number
+}
+
 export interface Movement {
   id: string
   date: ISODate
@@ -31,6 +85,24 @@ export interface Movement {
   accountId?: string
   /** Identificador del movimiento en el banco: evita traerlo dos veces. */
   externalId?: string
+  /** Todo lo demás que dice el banco: quién, su cuenta, la tarjeta, la referencia… */
+  details?: BankDetails
+  /**
+   * La otra cuenta de un traspaso, cuando es tuya y no trae sus movimientos (una virtual, el efectivo): entonces este
+   * movimiento cuenta en las dos. Solo vale mientras sea un traspaso (`peerOf`). Vacía: la has soltado tú y no se vuelve a
+   * asociar sola.
+   */
+  peerAccountId?: string
+  /** Se ha deducido por el concepto, no por el IBAN: si aparece el otro lado de verdad, manda ese. */
+  peerGuess?: boolean
+  /** Su otro lado, cuando se sabe cuál es: ya estaba apuntado en esa cuenta, y cada uno cuenta en la suya. */
+  twinId?: string
+  /** Lo ha calculado la app. Si corriges el importe o la fecha, deja de serlo y no se vuelve a tocar. */
+  auto?: AutoPosting
+  /** Solo en memoria, nunca se guarda: visto desde la otra cuenta (lo que sale de una entra en la otra). */
+  mirrored?: boolean
+  /** Solo en memoria, nunca se guarda: traspaso que solo cambia de sitio entre dos cuentas de aquí; la otra. Ver `outflow`. */
+  still?: string
   /**
    * Solo en memoria, nunca se guarda: fecha real de un cobro que cuenta para otro mes (nómina inteligente). Entonces
    * `date` es la fecha contable. Ver `model/payday.ts`.
@@ -63,7 +135,29 @@ export interface BankLink {
   /** Hasta qué día (incluido) están ya traídos los movimientos. */
   syncedThrough?: ISODate
   lastError?: string
-  balance?: { amount: number; date: string; currency?: string }
+  balance?: { amount: number; date: string; currency?: string; /** Lo contabilizado, si no es lo mismo que lo disponible. */ booked?: number }
+  /** IBAN completo: reconoce los traspasos entre tus cuentas. */
+  iban?: string
+  /** Lo que el banco cuenta de la cuenta. Vacío: se ha preguntado y no dice nada. */
+  info?: AccountInfo
+  /** Ya se han releído los movimientos recientes para completar sus datos (hasta la 0.28 solo se guardaba el concepto). */
+  detailed?: boolean
+  /** Lo que aún no se ha asentado: no cuenta todavía y puede cambiar. Se renueva entero en cada sincronización. */
+  pending?: { date: ISODate; amount: number; concept: string }[]
+}
+
+export interface AccountInfo {
+  holder?: string
+  product?: string
+  /** Código ISO del tipo de cuenta (CACC, SVGS, CARD, LOAN…). */
+  type?: string
+  /** No es solo tuya. */
+  shared?: boolean
+  /** Descubierto o crédito que admite. */
+  limit?: number
+  bic?: string
+  /** Otros IBAN de la misma cuenta (Revolut tiene uno lituano y otro español). */
+  also?: string[]
 }
 
 /** Credencial de la aplicación de Enable Banking del usuario. Solo en este dispositivo: no va en las copias. */
@@ -76,6 +170,29 @@ export interface BankSecret {
   redirectUrl: string
 }
 
+export type Every = 'month' | 'quarter' | 'year'
+
+/** Algo que llega solo cada cierto tiempo en una cuenta virtual. */
+interface Scheduled {
+  every: Every
+  /** Cuándo toca la próxima vez. Al apuntarse pasa a la siguiente, así que lo que borres no vuelve. */
+  next: ISODate
+  /** Día del mes (el 31 es el último): `next` en un mes corto no lo dice. */
+  day: number
+}
+
+export interface Interest extends Scheduled {
+  /** Interés anual, en % (TIN). */
+  rate: number
+  /** Retención que descuenta el banco, en %. */
+  tax: number
+}
+
+export interface Fee extends Scheduled {
+  amount: number
+}
+
+/** `other` son las cuentas virtuales: las que no se pueden conectar. */
 export interface Account {
   id: string
   name: string
@@ -87,6 +204,14 @@ export interface Account {
   icon?: string
   /** Cuentas sin banco: lo que había antes de lo apuntado. Saldo = esto + la suma de sus movimientos. */
   opening?: number
+  /** Cuándo se dijo cuánto había (ms): los traspasos del banco anteriores ya están dentro de ese saldo. */
+  balanceAt?: number
+  /** Es para ahorrar: lo que mandas aquí cuenta como ahorro. */
+  saving?: boolean
+  /** Cómo se reconocen en tus bancos los traspasos con esta cuenta: su IBAN o lo que pone el concepto. */
+  match?: { ibans?: string[]; words?: string[] }
+  interest?: Interest
+  fee?: Fee
   bank?: BankLink
 }
 

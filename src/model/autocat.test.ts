@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { autoContext, classify, findCategory, isBlank, isOwnMoney, isPersonal, isSomeoneElse } from './autocat'
+import { autoContext, classify, findCategory, isBlank, isOwnMoney, isPersonal, isPersonName, isSomeoneElse, isToMe } from './autocat'
+import type { BankDetails, BankLink } from './types'
 
 const mv = (concept: string, amount: number, date = '2026-05-10') => ({ concept, amount, date })
 const name = (concept: string, amount: number, ctx = autoContext([])) => classify({ concept, amount }, ctx)?.name
@@ -25,6 +26,35 @@ describe('clasificación automática', () => {
     // «bp» entero, no dentro de otra palabra.
     expect(name('BPM Musica Online', -10)).not.toBe('Gasolina')
     expect(name('Concepto raro', -10)).toBeUndefined()
+  })
+
+  it('si el banco dice de quién es la cuenta, eres tú: con tu pareja también va y viene dinero', () => {
+    const ms = ['2026-01-05', '2026-02-05', '2026-03-05'].flatMap((d) => [mv('To Luis Gil', -50, d), mv('Luis Gil', 50, d)])
+    const of = (holder: string) => [{ bank: { info: { holder } } as BankLink }]
+    expect(autoContext(ms).selfTokens).toEqual(['luis', 'gil'])
+    expect(autoContext(ms, of('GARCIA LOPEZ, ANA')).selfTokens).toEqual(['ana', 'garcia'])
+    expect(autoContext(ms, of('GIL PEREZ LUIS')).selfTokens).toEqual(['luis', 'gil'])
+    // Lo que no es el nombre de una sola persona no dice quién eres.
+    for (const holder of ['ANA GARCIA / LUIS GIL', 'Cuenta Online', '']) expect(autoContext(ms, of(holder)).selfTokens, holder).toEqual(['luis', 'gil'])
+    expect(['GARCIA LOPEZ, ANA', 'ANA GARCIA / LUIS GIL'].map(isPersonName)).toEqual([true, true])
+    expect(['Cuenta Online', 'Zurba Ana SL', 'ANA'].map(isPersonName)).toEqual([false, false, false])
+  })
+
+  it('si el banco dice que el otro lado eres tú, es un traspaso, escribas lo que escribas', () => {
+    const ctx = autoContext([], [{ bank: { info: { holder: 'GARCIA LOPEZ, ANA' } } as BankLink }])
+    const to = (peer: string, more: BankDetails = {}, concept = 'Transferencia viajes') => ({ concept, details: { peer: { name: peer }, ...more } })
+    expect(classify({ ...to('Ana García López'), amount: -60 }, ctx)?.name).toBe('Traspasos entre mis cuentas')
+    expect(isToMe(to('ANA GARCIA', { op: { code: 'ICDT' } }), ctx)).toBe(true)
+    // Otra persona con tu nombre y tu primer apellido, y una sociedad.
+    for (const name of ['Ana García Pérez', 'Luis García López', 'Ana García López SL', 'Zurba Viajes']) expect(isToMe(to(name), ctx), name).toBe(false)
+    expect(classify({ ...to('Luis Gil Mora'), amount: -60 }, ctx)?.name).toBe('Viajes')
+    // Hay bancos que ponen tu nombre en los dos lados de una compra, un recibo o una comisión.
+    for (const more of [{ mcc: '5411' }, { card: '1234' }, { mandate: true as const }, { op: { code: 'CCRD' } }, { op: { code: 'ICDT', sub: 'CHRG' } }])
+      expect(isToMe(to('Ana García López', more), ctx)).toBe(false)
+    expect(isToMe(to('Ana García López', {}, 'COMISION MANTENIMIENTO'), ctx)).toBe(false)
+    // Si el banco no dice de quién es la cuenta, con lo que se deduce de tus movimientos.
+    expect(isToMe(to('Ana García López'), { ...autoContext([]), selfTokens: ['ana', 'garcia'] })).toBe(true)
+    expect(isToMe(to('Ana García López'), autoContext([]))).toBe(false)
   })
 
   it('C&A no es una sociedad «S.C.A.»', () => {

@@ -1,12 +1,14 @@
-import { normalizeKey } from '../lib/text'
+import { peerOf } from './accounts'
 import {
   AUTO_CATEGORIES,
   canBeRefund,
   classify,
   findCategory,
+  isBetweenMine,
   isOwnMoney,
   isPersonal,
   isSomeoneElse,
+  isToMe,
   isVagueKey,
   returnCategoryIds,
   vagueCategoryIds,
@@ -16,7 +18,7 @@ import {
 } from './autocat'
 import { groupKey, type CategoryOption } from './classify'
 import { isCardPurchase } from './concept'
-import { REFUND_CATEGORY } from './refunds'
+import { isRefundCategory } from './refunds'
 import { compileRules, ruleMatcher } from './rules'
 import { brandOf, narrowRules } from './ruleSuggest'
 import { unpaired } from './transfers'
@@ -61,7 +63,7 @@ export interface Review {
   rules: NarrowedRule[]
 }
 
-type Mv = Pick<Movement, 'id' | 'concept' | 'amount' | 'date' | 'categoryId'>
+type Mv = Pick<Movement, 'id' | 'concept' | 'amount' | 'date' | 'categoryId' | 'details'> & Partial<Pick<Movement, 'kind' | 'accountId' | 'peerAccountId'>>
 type Cat = Pick<Category, 'id' | 'name' | 'kind'>
 
 /** Lo que nadie sabe dónde va: vuelve a Clasificar, para que lo digas tú. */
@@ -90,12 +92,14 @@ export function reviewStored(movements: Mv[], categories: Cat[], rules: Rule[], 
   const returns = returnCategoryIds(categories)
   const vague = vagueCategoryIds(categories)
   const moves = findCategory(AUTO_CATEGORIES.ownTransfer, categories)
-  const refunded = categories.find((c) => c.kind === 'transfer' && normalizeKey(c.name) === normalizeKey(REFUND_CATEGORY))?.id
+  const refunded = categories.find(isRefundCategory)?.id
 
   const guesses = new Map<string, AutoCategory | undefined>()
-  const guessOf = (m: Mv) => {
-    const k = `${m.amount < 0 ? '-' : canBeRefund(m) ? '+' : '++'}${m.concept}`
-    if (!guesses.has(k)) guesses.set(k, classify(m, ctx))
+  const guessOf = ({ concept, amount, details }: Mv) => {
+    if (isBetweenMine({ details }, ctx) || isToMe({ concept, details }, ctx)) return AUTO_CATEGORIES.ownTransfer
+    const k = `${amount < 0 ? '-' : canBeRefund({ concept, amount }) ? '+' : '++'}${concept}`
+    // Solo por el concepto: el tipo de comercio sirve para proponer algo donde no hay nada, no para corregir lo que ya pusiste.
+    if (!guesses.has(k)) guesses.set(k, classify({ concept, amount }, ctx))
     return guesses.get(k)
   }
   const found = new Map<string, string | undefined>()
@@ -170,7 +174,8 @@ export function reviewStored(movements: Mv[], categories: Cat[], rules: Rule[], 
     const guess = guessOf(m)
     const stray = taken.get(m.id)
     if (stray) return { reason: stray.place ? 'rule' : 'mixed', option: optionFor(guess ?? UNSORTED), ruleId: stray.ruleId }
-    if (c.kind !== 'transfer' && guess?.kind === 'transfer' && isOwnMoney(m.concept, ctx)) return { reason: 'own', option: optionFor(guess) }
+    if (c.kind !== 'transfer' && guess?.kind === 'transfer' && (isBetweenMine(m, ctx) || (isToMe(m, ctx) && !byRule(m)) || isOwnMoney(m.concept, ctx)))
+      return { reason: 'own', option: optionFor(guess) }
 
     if (c.kind === 'transfer') {
       const unknown = m.amount < 0 ? UNSORTED : AUTO_CATEGORIES.refunds
@@ -220,7 +225,8 @@ export function reviewStored(movements: Mv[], categories: Cat[], rules: Rule[], 
   const rest = new Map<string, Mv[]>()
   for (const m of movements) {
     const c = byId.get(m.categoryId)
-    if (!c || !m.amount || reserve.has(c.id)) continue
+    // Lo que va a una cuenta virtual tuya es un traspaso y no hay nada que revisar.
+    if (!c || !m.amount || reserve.has(c.id) || peerOf({ ...m, kind: c.kind })) continue
     if (kept.has(m.id)) {
       settled.add(c.id)
       continue

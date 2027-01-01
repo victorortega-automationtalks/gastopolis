@@ -2,6 +2,9 @@ import { parseAmount } from '../import/values'
 import { normalizeKey } from '../lib/text'
 import { groupKey } from './classify'
 import { userNote } from './concept'
+import { countryName, payWay, PAY_WAYS, type PayWay } from './facts'
+import { bankOf, cleanAccount } from './iban'
+import { shopType } from './mcc'
 import { shownDate } from './payday'
 import type { Movement } from './types'
 
@@ -32,6 +35,9 @@ export interface FineFilters {
   months?: number[]
   repeat?: Repeat
   note?: 'yes' | 'no'
+  /** Cómo se pagó y con qué tarjeta (sus últimas cifras). */
+  ways?: PayWay[]
+  cards?: string[]
 }
 
 export type Repeat = 'once' | 'often' | 'very' | 'same' | 'dup' | 'high'
@@ -79,7 +85,8 @@ interface Shops {
   amounts: Map<string, number[]>
   dates: Map<string, number[]>
 }
-const shopOf = (m: Movement, keys: Map<string, string>) => `${m.amount < 0 ? '-' : '+'}${keys.get(m.concept)}`
+/** El comercio y el sentido. El de un traspaso visto desde la otra cuenta, el que tiene en el banco. */
+const shopOf = (m: Movement, keys: Map<string, string>) => `${m.amount < 0 === !m.mirrored ? '-' : '+'}${keys.get(m.concept)}`
 const shopCache = new WeakMap<Movement[], Shops>()
 /** Cuánto aparece cada comercio en **todo** el historial, no solo en lo que se ve. Se calcula una vez por lista. */
 function shopsOf(movements: Movement[]): Shops {
@@ -120,6 +127,20 @@ function repeats(m: Movement, repeat: Repeat, s: Shops): boolean {
   return near(dates[i + 1]) || near(dates[i - 1])
 }
 
+/** Las formas de pago y las tarjetas que hay en unos movimientos, las más usadas primero: lo que se puede elegir. */
+export function payOptions(movements: Movement[]): { ways: PayWay[]; cards: string[] } {
+  const ways = new Map<PayWay, number>()
+  const cards = new Map<string, number>()
+  for (const m of movements) {
+    const way = payWay(m)
+    if (way) ways.set(way, (ways.get(way) ?? 0) + 1)
+    const card = m.details?.card
+    if (card) cards.set(card, (cards.get(card) ?? 0) + 1)
+  }
+  const ranked = <K>(n: Map<K, number>) => [...n].sort((a, b) => b[1] - a[1]).map(([k]) => k)
+  return { ways: ranked(ways), cards: ranked(cards) }
+}
+
 /** Comprueba un movimiento, o null si no hay nada que filtrar. `movements` es todo el historial. */
 export function fineMatcher(f: FineFilters | undefined, movements: Movement[]): ((m: Movement) => boolean) | null {
   if (!f) return null
@@ -148,6 +169,12 @@ export function fineMatcher(f: FineFilters | undefined, movements: Movement[]): 
     })
   }
   if (f.note) tests.push((m) => !!userNote(m) === (f.note === 'yes'))
+  if (f.cards?.length) tests.push((m) => !!m.details?.card && f.cards!.includes(m.details.card))
+  if (f.ways?.length)
+    tests.push((m) => {
+      const way = payWay(m)
+      return !!way && f.ways!.includes(way)
+    })
   if (f.repeat) {
     const shops = shopsOf(movements)
     tests.push((m) => repeats(m, f.repeat!, shops))
@@ -227,29 +254,77 @@ export function fineChips(
     })
   if (f.repeat) out.push({ key: 'repeat', label: REPEAT_LABEL[f.repeat], clear: { repeat: undefined } })
   if (f.note) out.push({ key: 'note', label: f.note === 'yes' ? 'Con nota' : 'Sin nota', clear: { note: undefined } })
+  for (const way of f.ways ?? []) out.push({ key: `way:${way}`, label: PAY_WAYS[way], clear: { ways: f.ways!.filter((x) => x !== way) } })
+  for (const card of f.cards ?? []) out.push({ key: `card:${card}`, label: `•••• ${card}`, clear: { cards: f.cards!.filter((x) => x !== card) } })
   return out
 }
 
 /** Cuántos filtros finos hay puestos. */
 export const fineCount = (f: FineFilters | undefined) => fineChips(f, String, String).length
 
+interface Hay {
+  /** Lo que se lee: el concepto, la nota, el texto del banco, quién es, dónde… */
+  text: string
+  /** Cuentas, referencias y demás números: casi cualquier cifra está dentro de alguno. */
+  codes: string
+}
+const hays = new WeakMap<Movement, Hay>()
+/** Lo que se puede buscar de un movimiento. Se calcula una vez: al escribir se recorren todos en cada tecla. */
+function hayOf(m: Movement): Hay {
+  let hay = hays.get(m)
+  if (!hay) {
+    const d = m.details ?? {}
+    const p = d.peer ?? {}
+    const join = (...parts: (string | undefined)[]) => normalizeKey(parts.filter(Boolean).join('\n'))
+    hay = {
+      text: join(
+        m.concept,
+        m.notes,
+        m.bankText,
+        d.text,
+        d.note,
+        d.op?.text,
+        p.name,
+        p.place,
+        p.country === 'ES' ? undefined : countryName(p.country),
+        p.account && bankOf(p.account, p.bank),
+        shopType(d.mcc),
+        d.original?.currency,
+      ),
+      codes: join(p.account, d.reference, d.card, p.taxId, p.contact),
+    }
+    hays.set(m, hay)
+  }
+  return hay
+}
+/** Menos cifras que estas no son de un número de cuenta ni de una referencia: serían un importe. */
+const CODE_LENGTH = 4
+
 /**
- * La búsqueda de la barra: todas las palabras, en cualquier orden, en el concepto, la categoría, la nota o el texto del
- * banco. Si es un número, también por importe («12,50» al céntimo; «12», los doce y pico).
+ * La búsqueda de la barra: todo lo escrito, en cualquier orden, en el concepto, la categoría, la nota, el texto del banco o lo
+ * demás de su ficha (quién, dónde, su IBAN, la tarjeta, la referencia). Un número vale también por importe («12,50» al
+ * céntimo; «12», los doce y pico), solo o con lo demás: «amazon 12,50».
  */
 export function searchMatcher(search: string, categoryName: (id: string) => string | undefined): ((m: Movement) => boolean) | null {
-  const words = normalizeKey(search).split(' ').filter(Boolean)
-  if (!words.length) return null
   const typed = search.trim()
-  const amount = /^[\d.,]+\s*€?$/.test(typed) ? amountOf(typed) : null
-  const whole = !/[.,]\d{1,2}\s*€?$/.test(typed)
+  const parts = typed
+    .replace(/(\d)\s*€/g, '$1')
+    .split(/\s+/)
+    .map((t) => ({
+      words: normalizeKey(t).split(' ').filter(Boolean),
+      amount: /^[\d.,]+$/.test(t) ? amountOf(t) : null,
+      span: /[.,]\d{1,2}$/.test(t) ? 1 : 100,
+    }))
+    .filter((p) => p.words.length)
+  if (!parts.length) return null
+  const account = /^[a-z]{2}\s*\d{2}[\s\d]*\w/i.test(typed) ? normalizeKey(cleanAccount(typed)) : ''
+  const costs = (m: Movement, { amount, span }: (typeof parts)[number]) => amount !== null && cents(m.amount) >= amount && cents(m.amount) < amount + span
   return (m) => {
-    if (amount !== null) {
-      const c = cents(m.amount)
-      if (whole ? c >= amount && c < amount + 100 : c === amount) return true
-    }
-    if (words.every((w) => m.conceptKey.includes(w))) return true
-    const hay = `${m.conceptKey}\n${categoryName(m.categoryId) ?? ''}\n${m.notes ? normalizeKey(m.notes) : ''}\n${m.bankText ? normalizeKey(m.bankText) : ''}`
-    return words.every((w) => hay.includes(w))
+    if (parts.every((p) => costs(m, p) || p.words.every((w) => m.conceptKey.includes(w)))) return true
+    const { text, codes } = hayOf(m)
+    if (account.length >= CODE_LENGTH && codes.includes(account)) return true
+    const category = normalizeKey(categoryName(m.categoryId) ?? '')
+    const has = (w: string) => text.includes(w) || category.includes(w) || (w.length >= CODE_LENGTH && codes.includes(w))
+    return parts.every((p) => costs(m, p) || p.words.every(has))
   }
 }

@@ -1,18 +1,24 @@
 import { nextColor, spreadColors } from '../lib/color'
 import { newId } from '../lib/id'
 import { normalizeKey } from '../lib/text'
-import { bankTextOf, displayName } from '../model/concept'
+import { accountPhrase, afterBalance, isSaving, mirror, movedIn, natural, peerOf, withBalanceDate } from '../model/accounts'
+import { bankTextOf, displayName, noteFields } from '../model/concept'
 import { amountAs, isFromBank, signFor } from '../model/aggregate'
-import { findCategory, returnCategoryIds, type AutoCategory } from '../model/autocat'
+import { AUTO_CATEGORIES, findCategory, returnCategoryIds, type AutoCategory } from '../model/autocat'
 import { goalsAfterMerge, mergedBudget, parentsAfterMerge, rulesAfterSplit } from '../model/categoryOps'
+import { sameAccount } from '../model/iban'
 import type { Lever } from '../model/lab'
-import { REFUND_CATEGORY } from '../model/refunds'
+import { isoOf, shiftDays, today } from '../model/period'
+import { isRefundCategory, REFUND_CATEGORY } from '../model/refunds'
 import type { ReviewPlan } from '../model/review'
 import { DEFAULT_SETTINGS, guessIcon } from '../model/defaults'
 import { previewRules } from '../model/rules'
+import { otherSide, TRANSFER_DAYS } from '../model/transfers'
+import { findLinks, lostLinks, transferCategory, withTwins, type Link } from '../model/virtual'
+import { settle, type Posting } from '../model/yield'
+import type { SyncPlan } from '../bank/sync'
 import type {
   Account,
-  AccountKind,
   Backup,
   BankLink,
   BankSecret,
@@ -131,9 +137,20 @@ export interface MovementInput {
   tags?: string[]
   /** Cuenta (efectivo, banco…). Sin ella, el movimiento no es de ninguna. */
   accountId?: string
+  /** En un traspaso, la otra cuenta tuya, si no trae sus movimientos: cuenta también en ella. */
+  peerAccountId?: string
 }
 
 const typedAmount = (kind: Kind, { amount, back }: MovementInput) => (back && kind !== 'transfer' ? -signFor(kind, amount) : signFor(kind, amount))
+const typedPeer = (kind: Kind, { accountId, peerAccountId }: MovementInput, prev?: Movement) =>
+  // Quitarle la que tenía es decir que no era esa: queda apuntado para no volver a ponérsela.
+  (kind === 'transfer' && peerAccountId !== accountId && peerAccountId) || (prev?.peerAccountId === undefined ? undefined : '')
+
+/** El otro lado de un traspaso, si ya está apuntado en esa cuenta. */
+async function twinIn(accountId: string, m: Movement): Promise<string | undefined> {
+  const near = await db.movements.where('date').between(shiftDays(m.date, TRANSFER_DAYS), shiftDays(m.date, -TRANSFER_DAYS), true, true).toArray()
+  return withTwins([{ id: m.id, accountId, guess: false }], [m, ...near.filter((x) => x.id !== m.id)])[0].twin
+}
 
 export async function addMovement(input: MovementInput): Promise<string> {
   const cat = await db.categories.get(input.categoryId)
@@ -152,39 +169,58 @@ export async function addMovement(input: MovementInput): Promise<string> {
     source: 'manual',
     createdAt: Date.now(),
     accountId: input.accountId || undefined,
+    peerAccountId: typedPeer(cat.kind, input),
   })
   return id
 }
 
 export async function updateMovement(id: string, input: MovementInput): Promise<void> {
+  return db.transaction('rw', db.movements, db.categories, () => update(id, input))
+}
+
+async function update(id: string, input: MovementInput): Promise<void> {
   const [cat, prev] = await Promise.all([db.categories.get(input.categoryId), db.movements.get(id)])
   if (!cat) throw new Error('Categoría inexistente')
+  // Del banco, el sentido no se discute: lo que entró sigue entrando, sea cual sea la categoría.
+  const amount = prev && isFromBank(prev) ? Math.sign(prev.amount) * Math.abs(input.amount) : typedAmount(cat.kind, input)
+  const concept = input.concept.trim()
+  const note = input.notes?.trim()
+  // Lo que ponía el banco no se pierde al cambiarle el concepto.
+  const said = prev && (bankTextOf(prev) ?? (isFromBank(prev) && prev.concept !== concept ? prev.concept : undefined))
+  const peer = typedPeer(cat.kind, input, prev)
+  // Del banco a una cuenta en la que ya está apuntado: cada uno cuenta en la suya.
+  const twinId = peer && prev && isFromBank(prev) && peer !== prev.peerAccountId ? await twinIn(peer, { ...prev, date: input.date, amount }) : undefined
   await db.movements.update(id, {
     date: input.date,
-    // Del banco, el sentido no se discute: lo que entró sigue entrando, sea cual sea la categoría.
-    amount: prev && isFromBank(prev) ? Math.sign(prev.amount) * Math.abs(input.amount) : typedAmount(cat.kind, input),
+    amount,
     kind: cat.kind,
-    concept: input.concept.trim(),
-    conceptKey: normalizeKey(input.concept),
+    concept,
+    conceptKey: normalizeKey(concept),
     categoryId: cat.id,
-    notes: input.notes?.trim() || undefined,
+    ...noteFields(concept, note === said ? undefined : note, said),
     tags: input.tags ?? [],
     accountId: input.accountId || undefined,
+    peerAccountId: twinId ? undefined : peer,
+    peerGuess: peer && peer === prev?.peerAccountId ? prev.peerGuess : undefined,
+    twinId: twinId ?? (peer ? undefined : prev?.twinId),
+    // Lo calculado que corriges deja de ser un cálculo: ya no se vuelve a tocar.
+    auto: prev && prev.amount === amount && prev.date === input.date ? prev.auto : undefined,
   })
 }
 
 /**
  * Cambia la categoría de varios movimientos. Si cambia el tipo, lo apuntado a mano o importado ajusta su signo (el banco
- * nunca se equivoca de sentido); con `keepSign`, nada: lo que entró en una categoría de gasto resta.
+ * nunca se equivoca de sentido); con `keepSign`, nada: lo que entró en una categoría de gasto resta. Devuelve la categoría.
  */
-export async function recategorize(ids: string[], categoryId: string, { keepSign = false } = {}): Promise<void> {
-  await db.transaction('rw', db.movements, db.categories, async () => {
+export async function recategorize(ids: string[], categoryId: string, { keepSign = false } = {}): Promise<Category> {
+  return db.transaction('rw', db.movements, db.categories, async () => {
     const cat = await db.categories.get(categoryId)
     if (!cat) throw new Error('Categoría inexistente')
     const ms = await db.movements.bulkGet(ids)
     await db.movements.bulkPut(
       ms.filter((m): m is Movement => !!m).map((m) => ({ ...m, categoryId, kind: cat.kind, amount: keepSign ? m.amount : amountAs(cat.kind, m) })),
     )
+    return cat
   })
 }
 
@@ -192,8 +228,14 @@ export async function deleteMovements(ids: string[]): Promise<void> {
   await db.movements.bulkDelete(ids)
 }
 
-/** Lo que se guarda de un movimiento: nunca la fecha contable de la nómina inteligente, siempre la real. */
-export function toStored({ realDate, ...m }: Movement): Movement {
+/**
+ * Lo que se guarda de un movimiento: nunca la fecha contable de la nómina inteligente, siempre la real; y un traspaso, visto
+ * desde la cuenta en la que está.
+ */
+export function toStored(seen: Movement): Movement {
+  const { realDate, ...m } = { ...natural(seen) }
+  delete m.mirrored
+  delete m.still
   return realDate ? { ...m, date: realDate } : m
 }
 
@@ -552,7 +594,7 @@ export async function restoreBackup(b: Backup): Promise<void> {
       await db.batches.bulkAdd(b.batches)
       await db.decisions.bulkAdd(b.decisions ?? [])
       await db.scenarios.bulkAdd(b.scenarios ?? [])
-      await db.accounts.bulkAdd(b.accounts ?? [])
+      await db.accounts.bulkAdd((b.accounts ?? []).map((a) => withBalanceDate(a, Date.parse(b.exportedAt) || Date.now())))
       await db.classified.bulkAdd(b.classified ?? [])
       // La calidad gráfica es de cada equipo: la del PC no vale para el iPhone. Y lo restaurado ya está en una copia: esa.
       const lastBackupAt = Date.parse(b.exportedAt) || b.settings.lastBackupAt
@@ -601,7 +643,7 @@ export function toCSV(movements: Movement[], categories: Category[], accounts: A
   const lines = ['Fecha;Concepto;Categoría;Importe;Tipo;Cuenta;Notas']
   for (const m of [...movements].sort((a, b) => a.date.localeCompare(b.date))) {
     const cells = [m.date, m.concept, name.get(m.categoryId) ?? '', m.amount.toFixed(2).replace('.', ','), kind[m.kind]]
-    lines.push([...cells, (m.accountId && account.get(m.accountId)) || '', m.notes ?? ''].map(esc).join(';'))
+    lines.push([...cells, accountPhrase(m, (id) => account.get(id)) ?? '', m.notes ?? ''].map(esc).join(';'))
   }
   return '﻿' + lines.join('\n')
 }
@@ -736,27 +778,21 @@ export async function deleteScenario(id: string): Promise<void> {
 
 // ── Cuentas ────────────────────────────────────────────────────────────────
 
-const ACCOUNT_COLORS: Record<AccountKind, string> = { cash: '#16a34a', bank: '#2563eb', other: '#7c3aed' }
+const ACCOUNT_COLORS: Record<Account['kind'], string> = { cash: '#16a34a', bank: '#2563eb', other: '#7c3aed' }
 
-export async function createAccount(input: {
-  name: string
-  kind: AccountKind
-  color?: string
-  icon?: string
-  opening?: number
-  bank?: BankLink
-}): Promise<string> {
+export type AccountInput = Pick<Account, 'name' | 'kind'> &
+  Partial<Pick<Account, 'color' | 'icon' | 'opening' | 'bank' | 'saving' | 'match' | 'interest' | 'fee'>>
+
+export async function createAccount(input: AccountInput): Promise<string> {
   const id = newId()
   const order = (await db.accounts.count()) + 1
   await db.accounts.add({
+    ...input,
     id,
     name: input.name.trim() || 'Cuenta',
-    kind: input.kind,
     color: input.color ?? ACCOUNT_COLORS[input.kind],
     order,
-    icon: input.icon,
-    opening: input.opening,
-    bank: input.bank,
+    balanceAt: !input.bank && input.opening !== undefined ? Date.now() : undefined,
   })
   return id
 }
@@ -765,15 +801,239 @@ export async function updateAccount(id: string, patch: Partial<Omit<Account, 'id
   await db.accounts.update(id, patch)
 }
 
-const netOf = (ms: Movement[]) => ms.reduce((a, m) => a + m.amount, 0)
+const ACCOUNT_TABLES = [db.accounts, db.movements, db.categories]
+
+/**
+ * Crea o cambia una cuenta de una vez, todo o nada: cómo se llama, cuánto hay (sin `balance`, lo que hubiera; `null`, deja de
+ * saberse), lo que gana o paga sola y cómo se reconocen sus traspasos. Los que ya están en tus bancos se asocian; los que
+ * solo lo estaban por algo que has quitado, se sueltan. `mine`: los que son suyos aunque nada lo diga.
+ */
+export async function saveAccount(
+  id: string | undefined,
+  { balance, mine = [], ...input }: Omit<AccountInput, 'opening' | 'bank'> & { balance?: number | null; mine?: string[] },
+): Promise<{ id: string; links: LinkReceipt }> {
+  return db.transaction('rw', ACCOUNT_TABLES, async () => {
+    // Lo que tocaba hasta hoy se apunta con lo que había puesto.
+    if (id) await settleAccounts(id)
+    const before = id ? await db.accounts.get(id) : undefined
+    const accountId = before?.id ?? (await createAccount({ ...input, opening: balance ?? undefined }))
+    if (before) {
+      const due = <S extends { next: string; day: number }>(was?: S, now?: S) =>
+        was && now && now.next <= today() ? { ...now, next: was.next, day: was.day } : now
+      await db.accounts.update(accountId, { ...input, interest: due(before.interest, input.interest), fee: due(before.fee, input.fee) })
+      if ('saving' in input && !before.saving !== !input.saving) await turnTransfers(accountId)
+      if (balance !== undefined) await setAccountBalance(accountId, balance ?? undefined)
+    }
+    const [accounts, movements, categories] = await Promise.all([db.accounts.toArray(), db.movements.toArray(), db.categories.toArray()])
+    const lost = new Set(before ? lostLinks(movements, accounts, before) : [])
+    const now = movements.map((m) => (lost.has(m.id) ? unlinked(m) : m))
+    await db.movements.bulkPut(now.filter((m) => lost.has(m.id)))
+    const found = findLinks(now, accounts, reserveCategoryIds(categories)).filter((l) => l.accountId === accountId && !mine.includes(l.id))
+    const links = await linkTransfers([...linksTo(mine, accountId, now), ...found])
+    await settleAccounts(accountId)
+    return { id: accountId, links }
+  })
+}
+
+/** Elige la categoría de cada traspaso: «Ahorro», «Traspasos entre mis cuentas» (solo se crea la que hace falta) o la que le pusiste. */
+async function transferPicker(): Promise<(m: Movement, saving: boolean) => Promise<string>> {
+  const categories = await db.categories.toArray()
+  const byId = new Map(categories.map((c) => [c.id, c]))
+  const idOf = (key: 'ownTransfer' | 'savings') => findCategory(AUTO_CATEGORIES[key], categories) ?? key
+  const ids = { own: idOf('ownTransfer'), savings: idOf('savings') }
+  return async (m, saving) => {
+    const id = transferCategory(byId.get(m.categoryId), saving, ids)
+    if (id !== 'ownTransfer' && id !== 'savings') return id
+    return (ids[id === 'savings' ? 'savings' : 'own'] = await ensureAutoCategory(AUTO_CATEGORIES[id]))
+  }
+}
+
+/** Una cuenta pasa a ser de ahorro, o deja de serlo: sus traspasos cambian con ella de categoría. */
+async function turnTransfers(id: string): Promise<void> {
+  const [accounts, categories, all, categoryFor] = await Promise.all([db.accounts.toArray(), db.categories.toArray(), db.movements.toArray(), transferPicker()])
+  const accountOf = (id?: string) => accounts.find((a) => a.id === id)
+  const refunded = new Set(categories.filter(isRefundCategory).map((c) => c.id))
+  const turned: Movement[] = []
+  for (const m of all) {
+    if (m.kind !== 'transfer' || refunded.has(m.categoryId) || (m.accountId !== id && peerOf(m) !== id)) continue
+    const categoryId = await categoryFor(m, isSaving(accountOf(m.accountId), accountOf(peerOf(m))))
+    if (categoryId !== m.categoryId) turned.push({ ...m, categoryId })
+  }
+  await db.movements.bulkPut(turned)
+}
+
 const cents = (n: number) => Math.round(n * 100) / 100
+const netOf = (ms: Movement[]) => ms.reduce((a, m) => a + m.amount, 0)
 
 /** «Ahora hay X»: ajusta lo que había antes de lo apuntado para que el saldo sea ese. Sin importe, deja de saberse. */
 export async function setAccountBalance(id: string, balance: number | undefined): Promise<void> {
-  await db.transaction('rw', db.accounts, db.movements, async () => {
-    const net = netOf(await db.movements.filter((m) => m.accountId === id).toArray())
-    await db.accounts.update(id, { opening: balance === undefined ? undefined : cents(balance - net) })
+  await db.transaction('rw', ACCOUNT_TABLES, async () => {
+    await settleAccounts(id)
+    const balanceAt = balance === undefined ? undefined : Date.now()
+    const opening = balance === undefined ? undefined : cents(balance - movedIn({ id, balanceAt }, await db.movements.toArray()))
+    await db.accounts.update(id, { opening, balanceAt })
   })
+}
+
+// ── Traspasos con una cuenta que no trae sus movimientos ───────────────────
+
+/** Un movimiento, sin esos datos. */
+function without(m: Movement, ...keys: ('accountId' | 'externalId' | 'peerAccountId' | 'peerGuess' | 'twinId' | 'mirrored')[]): Movement {
+  const out = { ...m }
+  for (const k of keys) delete out[k]
+  return out
+}
+const unlinked = (m: Movement) => without(m, 'peerAccountId', 'peerGuess', 'twinId')
+/** Un traspaso contado desde el otro lado, sin la cuenta en la que estaba. */
+const otherEnd = (m: Movement) => unlinked(without(mirror(m), 'mirrored', ...(peerOf(m) ? [] : (['accountId'] as const))))
+
+/** Lo que cambia en un movimiento al asociarlo. */
+const LINKED = ['categoryId', 'kind', 'peerAccountId', 'peerGuess', 'twinId'] as const
+type Linkable = Pick<Movement, (typeof LINKED)[number]>
+const linkable = (m: Movement) => Object.fromEntries(LINKED.flatMap((k) => (k in m ? [[k, m[k]]] : []))) as Linkable
+
+/** Cómo estaban unos movimientos antes de asociarlos y cómo han quedado, para deshacerlo. */
+export type LinkReceipt = {
+  id: string
+  was: Linkable
+  now: Linkable
+  /** Su otro lado, importado como otra cosa: pasa también a ser un traspaso. */
+  twin?: Linkable
+}[]
+
+/** «Estos van a esa cuenta», dicho a mano. */
+const linksTo = (ids: string[], accountId: string, movements: Movement[]): Link[] =>
+  withTwins(
+    ids.map((id) => ({ id, accountId, guess: false })),
+    movements,
+  )
+
+/**
+ * Asocia movimientos de tus bancos a una cuenta que no trae los suyos: pasan a ser traspasos y cuentan en las dos. Si su otro
+ * lado ya está apuntado en ella (`twin`), cada uno cuenta en la suya. Devuelve solo los que han cambiado.
+ */
+export async function linkTransfers(links: Link[]): Promise<LinkReceipt> {
+  if (!links.length) return []
+  return db.transaction('rw', ACCOUNT_TABLES, async () => {
+    const [accounts, categoryFor] = await Promise.all([db.accounts.toArray(), transferPicker()])
+    const accountOf = (id?: string) => accounts.find((a) => a.id === id)
+    const ms = new Map((await db.movements.bulkGet(links.flatMap((l) => [l.id, l.twin ?? l.id]))).flatMap((m) => (m ? [[m.id, m]] : [])))
+    const receipt: LinkReceipt = []
+    const out: Movement[] = []
+    for (const { id, accountId, guess, twin } of links) {
+      const [m, account, other] = [ms.get(id), accountOf(accountId), ms.get(twin ?? '')]
+      if (!m || !account || account.bank || m.accountId === accountId) continue
+      const [was, categoryId] = [linkable(m), await categoryFor(m, isSaving(account, accountOf(m.accountId)))]
+      const where = other ? { twinId: other.id } : { peerAccountId: accountId, ...(guess ? { peerGuess: true } : {}) }
+      const now: Linkable = { categoryId, kind: 'transfer', ...where }
+      if (LINKED.every((k) => was[k] === now[k])) continue
+      const turned = other && other.kind !== 'transfer'
+      receipt.push({ id, was, now, ...(turned ? { twin: linkable(other) } : {}) })
+      out.push({ ...unlinked(m), ...now })
+      if (turned) out.push({ ...other, categoryId, kind: 'transfer' })
+    }
+    await db.movements.bulkPut(out)
+    return receipt
+  })
+}
+
+/** Lo deja como estaba. Lo que hayas cambiado después no se toca. */
+export async function undoLinks(receipt: LinkReceipt): Promise<void> {
+  await db.transaction('rw', db.movements, async () => {
+    for (const { id, was, now, twin } of receipt) {
+      const [m, other] = await db.movements.bulkGet([id, now.twinId ?? ''])
+      if (!m || LINKED.some((k) => k !== 'peerGuess' && m[k] !== now[k])) continue
+      await db.movements.put({ ...unlinked(m), ...was })
+      if (twin && other?.categoryId === now.categoryId) await db.movements.put({ ...other, ...twin })
+    }
+  })
+}
+
+export interface PeerReceipt {
+  links: LinkReceipt
+  /** Cómo se reconocía la cuenta antes, si ha aprendido algo. */
+  learned?: { id: string; match: Account['match'] }
+}
+
+/**
+ * «Estos van a mi cuenta X», dicho a mano. Si se da con qué reconocerla (su IBAN, lo que pone), la cuenta lo aprende: van con
+ * ellos los demás que ya hubiera y los que lleguen.
+ */
+export async function setPeer(ids: string[], accountId: string, sign: { iban?: string; words?: string } = {}): Promise<PeerReceipt> {
+  return db.transaction('rw', ACCOUNT_TABLES, async () => {
+    const a = await db.accounts.get(accountId)
+    if (!a || a.bank) return { links: [] }
+    const links = await linkTransfers(linksTo(ids, accountId, await db.movements.toArray()))
+    const { ibans = [], words = [] } = a.match ?? {}
+    const newIban = sign.iban && !ibans.some((x) => sameAccount(x, sign.iban)) ? [sign.iban] : []
+    const newWords = sign.words && !words.some((x) => normalizeKey(x) === normalizeKey(sign.words!)) ? [sign.words] : []
+    if (!newIban.length && !newWords.length) return { links }
+    const { name, kind, interest, fee } = a
+    const more = await saveAccount(accountId, { name, kind, interest, fee, match: { ibans: [...ibans, ...newIban], words: [...words, ...newWords] } })
+    return { links: [...links, ...more.links], learned: { id: accountId, match: a.match } }
+  })
+}
+
+/** Lo deja como estaba: los movimientos y lo que había aprendido la cuenta. */
+export async function undoPeer({ links, learned }: PeerReceipt): Promise<void> {
+  await db.transaction('rw', db.movements, db.accounts, async () => {
+    await undoLinks(links)
+    if (learned) await db.accounts.update(learned.id, { match: learned.match })
+  })
+}
+
+/** «No va a ninguna de mis cuentas de aquí»: se suelta, y no se vuelve a asociar sola. */
+export async function clearPeer(id: string): Promise<void> {
+  await db.movements.update(id, { peerAccountId: '', peerGuess: undefined, twinId: undefined })
+}
+
+/**
+ * Apunta los intereses y las comisiones que tocaban hasta hoy en las cuentas que los tienen, y corrige los últimos si ha
+ * llegado con retraso un traspaso de aquellos días. Se puede llamar cuando se quiera: lo ya apuntado no se repite.
+ * Devuelve los que ha apuntado.
+ */
+export async function settleAccounts(only?: string, now = today()): Promise<Movement[]> {
+  const runs = (a: Account) => !a.bank && !!(a.interest || a.fee) && (!only || a.id === only)
+  if (!(await db.accounts.toArray()).some(runs)) return []
+  return db.transaction('rw', ACCOUNT_TABLES, async () => {
+    const accounts = (await db.accounts.toArray()).filter(runs)
+    const movements = await db.movements.toArray()
+    const all: Movement[] = []
+    for (const a of accounts) {
+      const s = settle(a, movements, now)
+      if (!s) continue
+      const added: Movement[] = []
+      for (const p of s.added) added.push(await posting(a, p, movements))
+      await db.movements.bulkAdd(added)
+      for (const { id, amount, auto } of s.changed) await db.movements.update(id, { amount, auto })
+      await db.accounts.update(a.id, { interest: s.interest, fee: s.fee })
+      all.push(...added)
+    }
+    return all
+  })
+}
+
+/** Un abono de intereses o una comisión, en la categoría en la que hayas dejado los anteriores. */
+async function posting(a: Account, { date, amount, auto }: Posting, movements: Movement[]): Promise<Movement> {
+  const last = movements.filter((m) => m.accountId === a.id && m.auto?.type === auto.type).sort((x, y) => y.date.localeCompare(x.date))[0]
+  const cat =
+    (last && (await db.categories.get(last.categoryId))) ??
+    (await db.categories.get(await ensureAutoCategory(AUTO_CATEGORIES[auto.type === 'interest' ? 'interest' : 'fees'])))!
+  const concept = `${auto.type === 'interest' ? 'Intereses' : 'Comisión'} de ${a.name}`
+  return {
+    id: newId(),
+    date,
+    amount,
+    kind: cat.kind,
+    concept,
+    conceptKey: normalizeKey(concept),
+    categoryId: cat.id,
+    tags: [],
+    source: 'manual',
+    createdAt: Date.now(),
+    accountId: a.id,
+    auto,
+  }
 }
 
 /** Cambia de sitio una cuenta con la de al lado. */
@@ -788,18 +1048,51 @@ export async function moveAccount(id: string, dir: -1 | 1): Promise<void> {
   })
 }
 
+export interface AssignReceipt {
+  accountId: string
+  ids: string[]
+  /** Los traspasos de tus bancos cuyo otro lado era uno de estos. */
+  links: LinkReceipt
+  /** Lo que ha cambiado su saldo de partida para que el de hoy siga cuadrando. */
+  shift: number
+}
+
 /**
- * Pone en una cuenta los movimientos que no tienen ninguna (con `out`, los devuelve a «sin cuenta»). El saldo que tenía la
- * cuenta no cambia: son movimientos que ya habían pasado. Devuelve los ids, para deshacer.
+ * Pone en una cuenta los movimientos que no tienen ninguna. Lo de hasta el día en que dijiste cuánto había ya estaba en su
+ * saldo, así que solo lo cambian los de después. Si entre ellos está el otro lado de un traspaso que ya contaba en ella, no
+ * cuenta dos veces.
  */
-export async function assignAccount(accountId: string, to: 'in' | 'out' = 'in', ids?: string[]): Promise<string[]> {
-  return db.transaction('rw', db.accounts, db.movements, async () => {
-    const wanted = ids && new Set(ids)
-    const ms = await db.movements.filter((m) => (wanted ? wanted.has(m.id) : true) && (to === 'in' ? !m.accountId : m.accountId === accountId)).toArray()
-    await db.movements.bulkPut(ms.map((m) => ({ ...m, accountId: to === 'in' ? accountId : undefined })))
+export async function assignAccount(accountId: string): Promise<AssignReceipt> {
+  return db.transaction('rw', ACCOUNT_TABLES, async () => {
+    const [a, all] = await Promise.all([db.accounts.get(accountId), db.movements.toArray()])
+    const put = a ? all.filter((m) => !m.accountId && peerOf(m) !== accountId).map((m) => ({ ...m, accountId })) : []
+    await db.movements.bulkPut(put)
+    const there = all.filter((m) => peerOf(m) === accountId)
+    const twins = linksTo(
+      there.map((m) => m.id),
+      accountId,
+      [...there, ...put],
+    ).filter((l) => l.twin)
+    const links = await linkTransfers(twins)
+    let shift = 0
+    if (a?.opening !== undefined) {
+      const paired = new Set(twins.map((l) => l.twin))
+      const late = put.filter((m) => a.balanceAt && m.date > isoOf(new Date(a.balanceAt)) && !paired.has(m.id))
+      shift = cents(movedIn(a, all) + netOf(late) - movedIn(a, await db.movements.toArray()))
+      await db.accounts.update(accountId, { opening: cents(a.opening + shift) })
+    }
+    return { accountId, ids: put.map((m) => m.id), links, shift }
+  })
+}
+
+/** Los devuelve a «sin cuenta». */
+export async function undoAssign({ accountId, ids, links, shift }: AssignReceipt): Promise<void> {
+  await db.transaction('rw', db.accounts, db.movements, async () => {
+    await undoLinks(links)
+    const ms = (await db.movements.bulkGet(ids)).filter((m): m is Movement => m?.accountId === accountId)
+    await db.movements.bulkPut(ms.map((m) => without(m, 'accountId')))
     const a = await db.accounts.get(accountId)
-    if (a?.opening !== undefined) await db.accounts.update(accountId, { opening: cents(a.opening + (to === 'in' ? -1 : 1) * netOf(ms)) })
-    return ms.map((m) => m.id)
+    if (a?.opening !== undefined) await db.accounts.update(accountId, { opening: cents(a.opening - shift) })
   })
 }
 
@@ -813,12 +1106,32 @@ export async function updateBankLink(id: string, patch: Partial<BankLink>): Prom
 
 /**
  * Borra una cuenta. Sus movimientos se quedan (sin cuenta) salvo que se pida borrarlos: es lo que se espera al
- * desconectar un banco del que no quieres nada.
+ * desconectar un banco del que no quieres nada. Ni el saldo de las demás ni lo que llevas apartado cambian: lo que salió de
+ * ella hacia una cuenta virtual sigue en esa, y lo que entró en una de ahorro sigue siendo ahorro.
  */
 export async function deleteAccount(id: string, withMovements = false): Promise<void> {
-  await db.transaction('rw', db.accounts, db.movements, async () => {
-    if (withMovements) await db.movements.filter((m) => m.accountId === id).delete()
-    else await db.movements.filter((m) => m.accountId === id).modify((m) => void delete m.accountId)
+  await db.transaction('rw', ACCOUNT_TABLES, async () => {
+    const [accounts, categories, all] = await Promise.all([db.accounts.toArray(), db.categories.toArray(), db.movements.toArray()])
+    const byId = new Map(accounts.map((a) => [a.id, a]))
+    const refunded = new Set(categories.filter(isRefundCategory).map((c) => c.id))
+    const aside = (a?: Account) => !!a?.saving && !a.bank
+    const keep = (m: Movement): Movement | undefined => {
+      if (m.accountId !== id) return unlinked(m)
+      const peer = byId.get(peerOf(m) ?? '')
+      if (withMovements) return peer && afterBalance(peer)(m) ? { ...without(otherEnd(m), 'externalId'), source: 'manual' } : undefined
+      if (!aside(byId.get(id)) || m.kind !== 'transfer' || refunded.has(m.categoryId) || aside(peer)) return without(m, 'accountId')
+      // Lo apuntado en una de ahorro se cuenta desde fuera; si ya está en otra cuenta, con ese basta.
+      return !peer && otherSide(m, all) ? undefined : otherEnd(m)
+    }
+    const hers = all.filter((m) => m.accountId === id || m.peerAccountId === id)
+    const left = new Map(hers.map((m) => [m.id, keep(m)]))
+    const after = all.flatMap((m) => (left.has(m.id) ? (left.get(m.id) ?? []) : m))
+    await db.movements.bulkPut(after.filter((m) => left.has(m.id)))
+    await db.movements.bulkDelete(hers.filter((m) => !left.get(m.id)).map((m) => m.id))
+    for (const a of accounts) {
+      const moved = a.id === id || a.opening === undefined ? 0 : movedIn(a, all) - movedIn(a, after)
+      if (Math.abs(moved) >= 0.005) await db.accounts.update(a.id, { opening: cents(a.opening! + moved) })
+    }
     await db.accounts.delete(id)
   })
 }
@@ -1063,14 +1376,8 @@ export async function undoReview({ entries, rules }: ReviewReceipt): Promise<num
 /** Pone la misma nota a varios movimientos (vacía, la quita). El texto original del banco no se pierde. */
 export async function setNote(ids: string[], note: string): Promise<void> {
   await db.transaction('rw', db.movements, async () => {
-    const text = note.trim()
     const ms = (await db.movements.bulkGet(ids)).filter((m): m is Movement => !!m)
-    await db.movements.bulkPut(
-      ms.map((m) => {
-        const bank = bankTextOf(m)
-        return { ...m, notes: text || bank, bankText: text ? bank : undefined }
-      }),
-    )
+    await db.movements.bulkPut(ms.map((m) => ({ ...m, ...noteFields(m.concept, note.trim(), bankTextOf(m)) })))
   })
 }
 
@@ -1125,24 +1432,31 @@ export async function bankFallbacks(): Promise<{ expense: string; income: string
 
 /**
  * Aplica una sincronización de una cuenta, todo o nada: movimientos nuevos, los que ya estaban y resultan ser estos
- * del banco, los traspasos entre cuentas propias y el estado de la cuenta.
+ * del banco, los datos que faltaban, los traspasos entre cuentas propias (`transfers`, con los dos lados; `links`, con una
+ * cuenta que no trae los suyos) y el estado de la cuenta.
  */
 export async function applyBankSync(
   accountId: string,
-  plan: { added: Movement[]; linked: { id: string; externalId: string }[] },
+  plan: Pick<SyncPlan, 'added' | 'linked'> & Partial<Pick<SyncPlan, 'updated'>>,
   transfers: { pairs: [string, string][]; categoryId: string },
   link: Partial<BankLink>,
+  links: Link[] = [],
 ): Promise<void> {
-  await db.transaction('rw', db.movements, db.accounts, async () => {
+  await db.transaction('rw', ACCOUNT_TABLES, async () => {
     if (plan.added.length) await db.movements.bulkAdd(plan.added.map((m) => ({ ...m, id: m.id || newId() })))
-    for (const l of plan.linked) await db.movements.update(l.id, { accountId, externalId: l.externalId })
+    for (const { id, ...l } of plan.linked) await db.movements.update(id, { accountId, ...l })
+    for (const { id, patch } of plan.updated ?? []) await db.movements.update(id, patch)
     const ids = transfers.pairs.flat()
     if (ids.length) {
-      // El lado que ya era una transferencia se queda donde estaba («Ahorro», por ejemplo).
-      const ms = (await db.movements.bulkGet(ids)).filter((m): m is Movement => !!m && m.kind !== 'transfer')
+      // El lado que ya era una transferencia se queda donde estaba («Ahorro», por ejemplo). Si se había asociado a una
+      // cuenta virtual por el texto, ya se ve que no iba a ella.
+      const ms = (await db.movements.bulkGet(ids)).filter((m): m is Movement => !!m && (m.kind !== 'transfer' || !!m.peerGuess))
       // Traspaso: conserva el signo de cada lado (sale de una, entra en otra).
-      await db.movements.bulkPut(ms.map((m) => ({ ...m, categoryId: transfers.categoryId, kind: 'transfer' as const })))
+      await db.movements.bulkPut(
+        ms.map((m) => ({ ...unlinked(m), ...(m.kind === 'transfer' ? {} : { categoryId: transfers.categoryId, kind: 'transfer' as const }) })),
+      )
     }
+    await linkTransfers(links)
     const a = await db.accounts.get(accountId)
     if (a?.bank) await db.accounts.update(accountId, { bank: { ...a.bank, ...link } })
   })

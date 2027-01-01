@@ -52,6 +52,15 @@ const lines = (r: Review) =>
     .sort()
 
 describe('revisión de lo que ya tiene categoría', () => {
+  it('lo que el banco dice que te mandaste a ti es un traspaso, salvo que una regla tuya lo quiera donde está', () => {
+    const sent = { ...mv('Transferencia viajes', -60, 'ocio'), details: { peer: { name: 'Ana Garcia Lopez' } } }
+    expect(lines(review([sent]))).toEqual(['own: Ocio y espectáculos → Traspasos entre mis cuentas (1)'])
+    expect(lines(review([sent], [rule('viajes', 'ocio')]))).toEqual([])
+    expect(lines(review([{ ...sent, details: { peer: { name: 'Luis Gil Mora' } } }]))).not.toContain(
+      'own: Ocio y espectáculos → Traspasos entre mis cuentas (1)',
+    )
+  })
+
   it('lo que te devolvieron va con sus compras; lo que no dice de qué era se queda, pero restando', () => {
     const r = review([
       mv('Zurbatickets', -40, 'ocio', '2026-04-01'),

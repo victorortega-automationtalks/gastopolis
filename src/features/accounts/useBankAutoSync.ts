@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { bankEnabled, syncAccounts } from '../../bank/run'
+import { syncPhrase } from '../../bank/sync'
 import { useUI } from '../../store/ui'
 
 /** Cada cuánto se mira si a alguna cuenta le toca sincronizarse (la frecuencia real la marca el ajuste). */
@@ -17,8 +18,7 @@ export function useBankAutoSync() {
     const run = async () => {
       const out = await syncAccounts()
       if (stopped) return
-      const added = out.reduce((n, o) => n + o.added, 0)
-      if (added) toast(`Bancos: ${added} movimientos nuevos`)
+      if (out.some((o) => o.added)) toast(`Bancos: ${syncPhrase(out)}`)
       const failed = out.filter((o) => o.error)
       if (failed.length) toast(`${failed[0].account}: ${failed[0].error}`, 'error')
     }

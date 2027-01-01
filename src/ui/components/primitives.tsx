@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { X } from 'lucide-react'
+import { ChevronDown, X } from 'lucide-react'
 import { useCallback, useEffect, useId, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useSettings } from '../../data/hooks'
@@ -48,12 +48,15 @@ export function Money({
   signed,
   compact,
   kind,
+  currency,
 }: {
   value: number
   className?: string
   signed?: boolean
   compact?: boolean
   kind?: Kind | 'auto'
+  /** Si no es la tuya (una cuenta en otra moneda). */
+  currency?: string
 }) {
   const s = useSettings()
   // En gastos, lo positivo es dinero que te han devuelto: en verde y con su «+», o parecería otro gasto.
@@ -73,7 +76,9 @@ export function Money({
             ? 'text-transfer'
             : undefined
   return (
-    <span className={clsx('num', tone, className)}>{fmtMoney(value, { currency: s.currency, locale: s.locale, signed: signed || returned, compact })}</span>
+    <span className={clsx('num', tone, className)}>
+      {fmtMoney(value, { currency: currency ?? s.currency, locale: s.locale, signed: signed || returned, compact })}
+    </span>
   )
 }
 
@@ -82,6 +87,7 @@ export function CategoryChip({ category, className, onClick }: { category: Categ
   const Tag = onClick ? 'button' : 'span'
   return (
     <Tag
+      type={onClick && 'button'}
       onClick={onClick}
       className={clsx(
         'chip-ink inline-flex max-w-full items-center gap-1.5 truncate rounded-full border px-2 py-0.5 text-xs font-medium',
@@ -111,6 +117,7 @@ export function Segmented<T extends string>({
     <div className={clsx('inline-flex rounded-lg border border-line bg-surface p-0.5', className)}>
       {options.map((o) => (
         <button
+          type="button"
           key={o.value}
           onClick={() => onChange(o.value)}
           className={clsx(
@@ -124,6 +131,49 @@ export function Segmented<T extends string>({
     </div>
   )
 }
+
+/** Interruptor con su texto: se pulsa en cualquier punto de la línea. */
+export function Switch({ checked, onChange, label, hint }: { checked: boolean; onChange: (on: boolean) => void; label: ReactNode; hint?: ReactNode }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className="flex w-full items-center gap-3 rounded-lg text-left focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:outline-none"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium">{label}</span>
+        {hint && <span className="mt-0.5 block text-xs text-ink-muted">{hint}</span>}
+      </span>
+      <span className={clsx('h-6 w-10 shrink-0 rounded-full border p-[3px] transition', checked ? 'border-cta-1 bg-cta-1' : 'border-ink-faint')}>
+        <span className={clsx('block h-4 w-4 rounded-full transition', checked ? 'translate-x-4 bg-white' : 'bg-ink-faint')} />
+      </span>
+    </button>
+  )
+}
+
+/** Lo que se usa de tarde en tarde, plegado detrás de su título. */
+export function Fold({ title, children, className }: { title: ReactNode; children: ReactNode; className?: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className={className}>
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="flex items-center gap-1.5 py-1 text-sm font-medium text-ink-muted hover:text-ink"
+      >
+        <ChevronDown size={15} className={clsx('shrink-0 transition-transform', open && 'rotate-180')} />
+        {title}
+      </button>
+      {open && <div className="fade-in mt-2">{children}</div>}
+    </div>
+  )
+}
+
+/** Las ventanas abiertas, una encima de otra: Esc solo cierra la de arriba. */
+const openModals: string[] = []
 
 /**
  * Ventana (hoja desde abajo en el móvil). Con `dirty`, cerrarla sin querer (pulsar fuera, Esc o la ✕) pregunta antes:
@@ -152,12 +202,18 @@ export function Modal({
     if (dirty) return setAsking((a) => !a)
     onClose()
   }, [dirty, onClose])
+  const id = useId()
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && leave()
+    openModals.push(id)
+    return () => void openModals.splice(openModals.lastIndexOf(id), 1)
+  }, [open, id])
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && openModals[openModals.length - 1] === id && leave()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, leave])
+  }, [open, leave, id])
   if (!open) return null
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6" role="dialog" aria-modal="true">
@@ -169,10 +225,10 @@ export function Modal({
         )}
       >
         <div className="flex items-center justify-between gap-4 border-b border-line px-5 py-4">
-          <h2 className="font-display text-lg font-semibold">{title}</h2>
+          <h2 className="min-w-0 font-display text-lg font-semibold break-words">{title}</h2>
           <button
             onClick={leave}
-            className="-my-1.5 flex h-9 w-9 items-center justify-center rounded-md text-ink-muted hover:bg-surface-2 hover:text-ink"
+            className="-my-1.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-surface-2 hover:text-ink"
             aria-label="Cerrar"
           >
             <X size={18} />

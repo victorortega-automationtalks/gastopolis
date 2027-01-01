@@ -9,7 +9,7 @@ import type { Category, Kind, Movement, Rule } from './types'
  * después ya vengan clasificados.
  */
 
-type Mv = Pick<Movement, 'id' | 'concept' | 'amount' | 'date' | 'categoryId'>
+type Mv = Pick<Movement, 'id' | 'concept' | 'amount' | 'date' | 'categoryId'> & Partial<Pick<Movement, 'details'>>
 
 /** Clave que agrupa conceptos parecidos: el texto de la regla si lo hay; si no, el concepto entero. Sin símbolos. */
 export function groupKey(concept: string): string {
@@ -32,6 +32,8 @@ export interface ConceptGroup {
   to: string
   /** La regla que se crea al clasificar, para los que lleguen después (si hay un texto fiable). */
   rule?: Pick<Rule, 'matchType' | 'pattern'>
+  /** Lo que dice de ellos el banco, si en todos es lo mismo: qué vende el comercio, qué operación es o a qué cuenta va. */
+  codes: { mcc?: string; op?: string; account?: string }
 }
 
 /** ¿Falta por clasificar? Lo de 0 € (comprobaciones de tarjeta) no cuenta: no hay gasto ni ingreso que clasificar. */
@@ -41,7 +43,8 @@ export const isPending = (m: Pick<Movement, 'categoryId' | 'amount'>, reserve: S
 export function pendingGroups(movements: Mv[], reserveIds: string[]): ConceptGroup[] {
   const reserve = new Set(reserveIds)
   const shared = sharedWords(movements.map((m) => m.concept))
-  const groups = new Map<string, ConceptGroup & { counts: Map<string, number> }>()
+  type Seen = Record<keyof ConceptGroup['codes'], Set<string>>
+  const groups = new Map<string, Omit<ConceptGroup, 'codes'> & { counts: Map<string, number>; seen: Seen }>()
   for (const m of movements) {
     if (!isPending(m, reserve)) continue
     const kind = m.amount < 0 ? 'expense' : 'income'
@@ -57,16 +60,22 @@ export function pendingGroups(movements: Mv[], reserveIds: string[]): ConceptGro
       from: m.date,
       to: m.date,
       counts: new Map<string, number>(),
+      seen: { mcc: new Set<string>(), op: new Set<string>(), account: new Set<string>() },
     }
     g.ids.push(m.id)
     g.total += m.amount
     g.counts.set(m.concept, (g.counts.get(m.concept) ?? 0) + 1)
     if (m.date < g.from) g.from = m.date
     if (m.date > g.to) g.to = m.date
+    const d = m.details
+    if (d?.mcc) g.seen.mcc.add(d.mcc)
+    if (d?.op?.sub) g.seen.op.add(d.op.sub)
+    if (d?.peer?.account) g.seen.account.add(d.peer.account)
     groups.set(k, g)
   }
+  const only = (s: Set<string>) => (s.size === 1 ? [...s][0] : undefined)
   return [...groups.values()]
-    .map(({ counts, ...g }) => {
+    .map(({ counts, seen, ...g }) => {
       const samples = [...counts].sort((a, b) => b[1] - a[1]).map(([c]) => c)
       const pattern = rulePattern(samples[0], shared)
       const rule: ConceptGroup['rule'] = pattern
@@ -74,7 +83,8 @@ export function pendingGroups(movements: Mv[], reserveIds: string[]): ConceptGro
         : samples.length === 1
           ? { matchType: 'equals', pattern: samples[0] }
           : undefined
-      return { ...g, total: Math.round(g.total * 100) / 100, samples, rule }
+      const codes = { mcc: only(seen.mcc), op: only(seen.op), account: only(seen.account) }
+      return { ...g, total: Math.round(g.total * 100) / 100, samples, rule, codes }
     })
     .sort((a, b) => b.ids.length - a.ids.length || Math.abs(b.total) - Math.abs(a.total))
 }
@@ -168,9 +178,9 @@ const add = (index: Map<string, Counts>, key: string, categoryId: string) => {
 const ranked = (c?: Counts) => [...(c ?? [])].sort((a, b) => b[1] - a[1])
 
 /**
- * Las filas de Clasificar. Para cada grupo: lo que ya tiene ese comercio, lo que dice el catálogo, dónde van sus compras
- * (si es dinero que entra), lo que tienen los que empiezan igual y, para completar, tus categorías más usadas. Nunca un
- * ingreso para lo que sale, ni las de reserva.
+ * Las filas de Clasificar. Para cada grupo: lo que ya tiene ese comercio, lo que dicen el catálogo o los códigos del banco,
+ * dónde van sus compras (si es dinero que entra), lo que tienen los de esa misma cuenta y los que empiezan igual y, para
+ * completar, tus categorías más usadas. Nunca un ingreso para lo que sale, ni las de reserva.
  */
 export function classifyRows(
   movements: Mv[],
@@ -201,6 +211,7 @@ export function classifyRows(
     add(same, `${kind}|${key}`, m.categoryId)
     const first = key.split(' ')[0]
     if (first.length >= 4) add(alike, `${kind}|${first}`, m.categoryId)
+    if (m.details?.peer?.account) add(alike, `${kind}|@${m.details.peer.account}`, m.categoryId)
   }
 
   return groups.map((g) => {
@@ -217,13 +228,15 @@ export function classifyRows(
     const total = known.reduce((n, [, c]) => n + c, 0)
     for (const [id] of known) push({ categoryId: id, name: byId.get(id)!.name })
     const sample = { concept: g.samples[0], amount: g.total / g.ids.length }
-    const auto = classify(sample, ctx)
+    const { mcc, op, account } = g.codes
+    const auto = classify({ ...sample, details: { mcc, op: { sub: op }, peer: { account } } }, ctx)
     const autoId = auto && findCategory(auto, categories)
     const recognized = !!auto && (!autoId || fits(autoId, g.kind))
     if (recognized) push(autoId ? { categoryId: autoId, name: byId.get(autoId)!.name } : { auto, name: auto.name })
     if (g.kind === 'income' && canBeRefund(sample) && !isPersonal(sample.concept))
       for (const [id] of ranked(same.get(`expense|${g.key}`))) if (byId.get(id)!.kind === 'expense') push({ categoryId: id, name: byId.get(id)!.name })
-    for (const [id] of ranked(alike.get(`${g.kind}|${g.key.split(' ')[0]}`))) push({ categoryId: id, name: byId.get(id)!.name })
+    for (const like of [`@${account}`, g.key.split(' ')[0]])
+      for (const [id] of ranked(alike.get(`${g.kind}|${like}`))) push({ categoryId: id, name: byId.get(id)!.name })
     const hints = options.length
     for (const id of popular[g.kind]) push({ categoryId: id, name: byId.get(id)!.name })
     return {
@@ -231,6 +244,7 @@ export function classifyRows(
       id: `${g.kind}|${g.key}`,
       options,
       hints,
+      // Lo que solo dicen los códigos se propone, pero se mira: un restaurante puede ser una comida de trabajo.
       sure: known.length ? known[0][1] >= total * AGREE : recognized && classify(sample, unnamed)?.key === auto.key,
     }
   })

@@ -139,6 +139,19 @@ describe('Clasificar', () => {
     expect([row.options[0].name, row.sure]).toEqual(['Traspasos entre mis cuentas', false])
   })
 
+  it('los códigos del banco proponen, pero no dan nada por seguro', () => {
+    const shop = (concept: string, mcc?: string, account?: string) => ({ ...mv(concept, -20, 'sin'), details: { mcc, peer: { account } } })
+    const all = [...cats, { id: 'rest', name: 'Restaurantes', kind: 'expense' as const }, { id: 'casa', name: 'Casa', kind: 'expense' as const }]
+    const [gest] = classifyRows([shop('Inv Gestzurba', '5812'), shop('Inv Gestzurba', '5812')], all, reserve)
+    expect(gest).toMatchObject({ codes: { mcc: '5812' }, hints: 1, sure: false })
+    expect(names(gest)[0]).toBe('Restaurantes')
+    // Si el mismo nombre vende cosas distintas, no dice nada.
+    expect(pendingGroups([shop('Inv Gestzurba', '5812'), shop('Inv Gestzurba', '5411')], reserve)[0].codes.mcc).toBeUndefined()
+    // Lo que se paga siempre a la misma cuenta, aunque cada vez ponga otra cosa.
+    const rent = [{ ...mv('Quelo marzo', -600, 'casa'), details: { peer: { account: 'ACC1' } } }, shop('Plimo abril', undefined, 'ACC1')]
+    expect(names(classifyRows(rent, all, reserve)[0])[0]).toBe('Casa')
+  })
+
   it('fecha larga con el día de la semana', () => {
     expect(longDate('2026-10-17')).toBe('sábado 17 de octubre de 2026')
     expect(longDate('2026-01-05')).toBe('lunes 5 de enero de 2026')

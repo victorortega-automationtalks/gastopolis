@@ -1,9 +1,11 @@
 import 'fake-indexeddb/auto'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { detectTables } from '../import/detect'
 import { buildPlan, defaultTableConfig } from '../import/plan'
 import { readBuffer, type SheetGrid } from '../import/read'
+import { accountsOverview, mirror } from '../model/accounts'
 import { totals } from '../model/aggregate'
+import { asideOf, fromPocket, pocketOf } from '../model/transfers'
 import { db, GastopolisDB } from './db'
 import { queries } from './queries'
 import Dexie from 'dexie'
@@ -17,6 +19,7 @@ import {
   assignAccount,
   bankFallbacks,
   changeClassified,
+  clearPeer,
   classifyMany,
   classifyRefunds,
   createAccount,
@@ -29,6 +32,7 @@ import {
   deleteCategory,
   deleteMovements,
   deleteScenario,
+  ensureAutoCategory,
   exportBackup,
   getSettings,
   loadSample,
@@ -42,6 +46,7 @@ import {
   refreshCategoryColors,
   restoreBackup,
   restoreMovements,
+  saveAccount,
   saveBankSecret,
   saveScenario,
   saveSettings,
@@ -49,18 +54,26 @@ import {
   setBudgets,
   setCategoryKind,
   setNote,
+  setPeer,
+  settleAccounts,
   splitCategory,
   toCSV,
+  toStored,
+  undoAssign,
   undoCategoryChange,
   undoClassified,
   undoImport,
+  undoLinks,
+  undoPeer,
   undoReview,
   updateCategory,
   updateMovement,
   validateBackup,
 } from './repo'
 import { buildSample } from './sample'
+import { AUTO_CATEGORIES } from '../model/autocat'
 import { DEFAULT_ASSUMPTIONS } from '../model/lab'
+import type { Movement } from '../model/types'
 
 const sheet: SheetGrid = {
   name: 'Hoja',
@@ -679,6 +692,33 @@ describe('migración de la base de datos', () => {
     expect(await v2.scenarios.count()).toBe(0)
     v2.close()
   })
+
+  it('el saldo de las cuentas de antes de la 0.29 cuenta desde que se abre; una copia suya, desde que se hizo', async () => {
+    const name = 'mig-' + Math.random()
+    const v5 = new Dexie(name)
+    v5.version(5).stores({ accounts: 'id, order' })
+    const old = { kind: 'cash', color: '#16a34a', order: 1 }
+    await v5.table('accounts').bulkAdd([
+      { ...old, id: 'cartera', name: 'Cartera', opening: 80 },
+      { ...old, id: 'hucha', name: 'Hucha' },
+      { ...old, id: 'banco', name: 'Banco', kind: 'bank', bank: { currency: 'EUR' } },
+    ])
+    v5.close()
+    const since = Date.now()
+    const now = new GastopolisDB(name)
+    const [cartera, ...others] = await now.accounts.bulkGet(['cartera', 'hucha', 'banco'])
+    expect(cartera).toMatchObject({ opening: 80 })
+    expect(cartera!.balanceAt).toBeGreaterThanOrEqual(since)
+    expect(others.map((a) => a!.balanceAt)).toEqual([undefined, undefined])
+    now.close()
+
+    await createAccount({ name: 'Cartera', kind: 'cash', opening: 80 })
+    const copy = await exportBackup()
+    await restoreBackup(
+      validateBackup({ ...copy, accounts: copy.accounts!.map((a) => ({ ...a, balanceAt: undefined })), exportedAt: '2026-11-05T10:00:00.000Z' }),
+    )
+    expect((await db.accounts.toArray())[0].balanceAt).toBe(Date.parse('2026-11-05T10:00:00.000Z'))
+  })
 })
 
 describe('cuentas y banco', () => {
@@ -756,10 +796,10 @@ describe('cuentas y banco', () => {
     await addMovement({ date: '2026-09-02', amount: 7, concept: 'Importado', categoryId: cat.id })
     const loose = await db.movements.filter((m) => !m.accountId).count()
     expect(loose).toBeGreaterThan(0)
-    const ids = await assignAccount(id)
-    expect([ids.length, await db.movements.filter((m) => !m.accountId).count()]).toEqual([loose, 0])
+    const receipt = await assignAccount(id)
+    expect([receipt.ids.length, await db.movements.filter((m) => !m.accountId).count()]).toEqual([loose, 0])
     expect(await balance()).toBeCloseTo(100.35)
-    await assignAccount(id, 'out', ids)
+    await undoAssign(receipt)
     expect(await db.movements.filter((m) => !m.accountId).count()).toBe(loose)
     expect(await balance()).toBeCloseTo(100.35)
     await setAccountBalance(id, undefined)
@@ -867,5 +907,435 @@ describe('cuentas y banco', () => {
     expect(JSON.stringify(b)).not.toContain('PRIVATE KEY')
     await restoreBackup(validateBackup(JSON.parse(JSON.stringify(b))))
     expect(await db.accounts.count()).toBe(1)
+  })
+})
+
+describe('cuentas virtuales', () => {
+  // IBAN de ejemplo del registro de SWIFT: no es de nadie.
+  const IBAN = 'GB82WEST12345698765432'
+  const link = {
+    provider: 'enablebanking' as const,
+    aspsp: { name: 'BBVA', country: 'ES' },
+    accountUid: 'u1',
+    currency: 'EUR',
+    sessionId: 's',
+    validUntil: '2027-12-31T00:00:00Z',
+  }
+  let bank: string
+  let fb: Awaited<ReturnType<typeof bankFallbacks>>
+  const at = (day: string) => vi.setSystemTime(new Date(`${day}T12:00:00`))
+  const fromBank = (id: string, date: string, amount: number, p: Partial<Movement> = {}): Movement => ({
+    id,
+    date,
+    amount,
+    kind: amount < 0 ? 'expense' : 'income',
+    concept: 'Ana López',
+    conceptKey: 'ana lopez',
+    categoryId: amount < 0 ? fb.expense : fb.income,
+    tags: [],
+    source: 'bank',
+    createdAt: Date.now(),
+    accountId: bank,
+    externalId: `eb:${id}`,
+    ...p,
+  })
+  const to = (account = IBAN) => ({ details: { peer: { account } } })
+  const overview = async () => accountsOverview(await db.accounts.toArray(), await db.movements.toArray(), '2027-01', 'EUR')
+  const balance = async (id: string) => (await overview()).byId.get(id)?.balance
+  const nameOf = async (id: string) => {
+    const m = (await db.movements.get(id))!
+    return [(await db.categories.get(m.categoryId))!.name, m.kind, m.peerAccountId]
+  }
+  const stored = () => db.movements.orderBy('id').toArray()
+  /** Lo que se lleva apartado, como lo dicen las pantallas. */
+  const aside = async () => {
+    const [accounts, categories, ms] = await Promise.all([db.accounts.toArray(), db.categories.toArray(), stored()])
+    return asideOf(fromPocket(ms, pocketOf(accounts, categories)), categories)
+  }
+
+  beforeEach(async () => {
+    // Solo el reloj: los temporizadores de la base de datos siguen siendo de verdad.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    at('2027-01-10')
+    fb = await bankFallbacks()
+    bank = await createAccount({ name: 'Banco', kind: 'bank', bank: { ...link, balance: { amount: 500, date: '2027-01-10' } } })
+  })
+  afterEach(() => void vi.useRealTimers())
+
+  it('al crearla se asocian los traspasos que ya había y cuentan solo los que lleguen después; se deshace entero', async () => {
+    await db.movements.bulkAdd([
+      fromBank('antes', '2027-01-05', -300, to()),
+      fromBank('compra', '2027-01-06', -12),
+      fromBank('ahorro', '2027-01-07', -50, { ...to(), kind: 'transfer', categoryId: fb.transfer }),
+    ])
+    const before = await db.movements.orderBy('id').toArray()
+    const { id, links } = await saveAccount(undefined, { name: 'Hucha Norte', kind: 'other', saving: true, balance: 1000, match: { ibans: [IBAN] } })
+    expect(links.map((l) => l.id).sort()).toEqual(['ahorro', 'antes'])
+    // Es para ahorrar: lo que mandas allí es ahorro.
+    expect(await nameOf('antes')).toEqual(['Ahorro e inversión', 'transfer', id])
+    expect(await nameOf('ahorro')).toEqual(['Ahorro e inversión', 'transfer', id])
+    expect((await db.movements.get('antes'))!.amount).toBe(-300)
+    // Lo de antes ya estaba en los 1.000 €.
+    expect(await balance(id)).toBe(1000)
+    await applyBankSync(bank, { added: [fromBank('despues', '2027-01-12', -200, to())], linked: [] }, { pairs: [], categoryId: fb.transfer }, {}, [
+      { id: 'despues', accountId: id, guess: false },
+    ])
+    expect(await balance(id)).toBe(1200)
+    // Y en el total el dinero está una sola vez.
+    expect((await overview()).total).toBe(1700)
+
+    await undoLinks(links)
+    await db.movements.delete('despues')
+    expect(await db.movements.orderBy('id').toArray()).toEqual(before)
+  })
+
+  it('cambiar cómo se reconoce suelta solo lo que se asoció por eso', async () => {
+    await db.movements.bulkAdd([fromBank('a', '2027-01-05', -300, to()), fromBank('b', '2027-01-06', -40, { concept: 'Zurba 7', conceptKey: 'zurba 7' })])
+    const { id } = await saveAccount(undefined, { name: 'Hucha', kind: 'other', balance: 100, match: { ibans: [IBAN] } })
+    expect(await nameOf('a')).toEqual(['Traspasos entre mis cuentas', 'transfer', id])
+    // «b» lo dices tú.
+    await updateMovement('b', { date: '2027-01-06', amount: -40, concept: 'Zurba 7', categoryId: fb.transfer, accountId: bank, peerAccountId: id })
+    const { links } = await saveAccount(id, { name: 'Hucha', kind: 'other', match: { words: ['lo que sea'] } })
+    expect(links).toEqual([])
+    expect((await db.movements.get('a'))!).not.toHaveProperty('peerAccountId')
+    expect((await db.movements.get('b'))!.peerAccountId).toBe(id)
+    // El saldo no se ha tocado al no decir nada de él.
+    expect(await balance(id)).toBe(100)
+  })
+
+  it('lo que sueltas tú no se vuelve a asociar solo', async () => {
+    await db.movements.add(fromBank('a', '2027-01-05', -300, to()))
+    const { id } = await saveAccount(undefined, { name: 'Hucha', kind: 'other', match: { ibans: [IBAN] } })
+    const m = (await db.movements.get('a'))!
+    await updateMovement('a', { ...m, peerAccountId: undefined })
+    const { links } = await saveAccount(id, { name: 'Hucha', kind: 'other', match: { ibans: [IBAN] } })
+    expect(links).toEqual([])
+    expect((await db.movements.get('a'))!.peerAccountId).toBe('')
+  })
+
+  it('los intereses y la comisión se apuntan solos cuando tocan, una sola vez', async () => {
+    const { id } = await saveAccount(undefined, {
+      name: 'Hucha',
+      kind: 'other',
+      balance: 10_000,
+      interest: { rate: 3.65, tax: 19, every: 'month', next: '2027-02-01', day: 1 },
+      fee: { amount: 2, every: 'month', next: '2027-02-15', day: 15 },
+    })
+    expect(await settleAccounts()).toEqual([])
+    at('2027-02-16')
+    expect((await settleAccounts()).map((m) => m.concept)).toEqual(['Intereses de Hucha', 'Comisión de Hucha'])
+    expect(await settleAccounts()).toEqual([])
+    const [interest, fee] = (await db.movements.where('date').above('2027-01-31').toArray()).sort((a, b) => a.date.localeCompare(b.date))
+    // 10.000 € al 3,65 % son 1 € al día: 31 días menos el 19 %.
+    expect(interest).toMatchObject({
+      date: '2027-02-01',
+      amount: 25.11,
+      kind: 'income',
+      concept: 'Intereses de Hucha',
+      accountId: id,
+      source: 'manual',
+      auto: { gross: 31 },
+    })
+    expect(fee).toMatchObject({ date: '2027-02-15', amount: -2, kind: 'expense', concept: 'Comisión de Hucha' })
+    expect(await balance(id)).toBe(10_023.11)
+
+    // Si los mueves de categoría, los siguientes van con ellos; lo que borras no vuelve.
+    const mine = await createCategory({ name: 'Rendimientos del ahorro', kind: 'income' })
+    await recategorize([interest.id], mine)
+    await deleteMovements([fee.id])
+    at('2027-03-02')
+    expect(await settleAccounts()).toHaveLength(1)
+    const march = (await db.movements.where('date').equals('2027-03-01').toArray())[0]
+    expect(march).toMatchObject({ categoryId: mine, kind: 'income', auto: { from: '2027-02-01' } })
+
+    // Un traspaso que llega tarde corrige los del mes, pero no los que hayas corregido tú.
+    await updateMovement(interest.id, { ...(await db.movements.get(interest.id))!, amount: 26 })
+    expect((await db.movements.get(interest.id))!.auto).toBeUndefined()
+    await applyBankSync(bank, { added: [fromBank('tarde', '2027-02-10', -5000, to())], linked: [] }, { pairs: [], categoryId: fb.transfer }, {}, [
+      { id: 'tarde', accountId: id, guess: false },
+    ])
+    await settleAccounts()
+    expect((await db.movements.get(interest.id))!.amount).toBe(26)
+    expect((await db.movements.get(march.id))!.amount).toBeGreaterThan(march.amount)
+  })
+
+  it('decir cuánto hay hoy apunta antes lo que tocaba y se queda con la cifra dicha', async () => {
+    const { id } = await saveAccount(undefined, {
+      name: 'Hucha',
+      kind: 'other',
+      balance: 1000,
+      interest: { rate: 3.65, tax: 0, every: 'month', next: '2027-02-01', day: 1 },
+    })
+    at('2027-02-05')
+    await setAccountBalance(id, 1010)
+    expect(await balance(id)).toBe(1010)
+    expect(await db.movements.where('date').equals('2027-02-01').count()).toBe(1)
+    expect((await db.accounts.get(id))!.interest!.next).toBe('2027-03-01')
+  })
+
+  it('apuntado en la cuenta y traído por el banco es uno solo, llegue antes lo que llegue; se deshace entero', async () => {
+    const account = { name: 'Hucha', kind: 'other' as const, saving: true }
+    const { id } = await saveAccount(undefined, { ...account, balance: 1000 })
+    const savings = await ensureAutoCategory(AUTO_CATEGORIES.savings)
+    at('2027-01-15')
+    const mine = await addMovement({ date: '2027-01-14', amount: 200, concept: 'Ahorro de enero', categoryId: savings, accountId: id })
+    expect([await balance(id), await aside()]).toEqual([1200, { savings: 200, own: 0 }])
+    await db.movements.add(fromBank('a', '2027-01-15', -200, to()))
+    const before = await stored()
+
+    // Al poner el IBAN, el del banco pasa a ser un traspaso y cada uno cuenta en su cuenta.
+    const { links } = await saveAccount(id, { ...account, match: { ibans: [IBAN] } })
+    expect(links.map((l) => l.id)).toEqual(['a'])
+    expect(await nameOf('a')).toEqual(['Ahorro e inversión', 'transfer', undefined])
+    expect([await balance(id), await aside()]).toEqual([1200, { savings: 200, own: 0 }])
+    // Volver a mirar no cambia nada más.
+    expect((await saveAccount(id, { ...account, match: { ibans: [IBAN] } })).links).toEqual([])
+    await undoLinks(links)
+    expect(await stored()).toEqual(before)
+
+    // Dicho en la ficha del que trajo el banco, lo mismo.
+    const peer = await setPeer(['a'], id)
+    expect([await balance(id), await aside()]).toEqual([1200, { savings: 200, own: 0 }])
+    await undoPeer(peer)
+    expect(await stored()).toEqual(before)
+    // Y en el formulario.
+    await updateMovement('a', { ...(await db.movements.get('a'))!, categoryId: savings, peerAccountId: id })
+    expect(await db.movements.get('a')).toMatchObject({ twinId: mine, amount: -200, accountId: bank })
+    expect([await balance(id), await aside()]).toEqual([1200, { savings: 200, own: 0 }])
+    // Si borras lo que habías apuntado, el del banco cuenta allí al decirlo.
+    await deleteMovements([mine])
+    await setPeer(['a'], id)
+    expect(await nameOf('a')).toEqual(['Ahorro e inversión', 'transfer', id])
+    expect([await balance(id), await aside()]).toEqual([1200, { savings: 200, own: 0 }])
+  })
+
+  it('importar los de la cuenta y ponerlos en ella no cuenta dos veces lo que ya llegaba del banco', async () => {
+    const { id } = await saveAccount(undefined, { name: 'Monzo', kind: 'other', balance: 100, match: { ibans: [IBAN] } })
+    at('2027-01-20')
+    await applyBankSync(
+      bank,
+      { added: [fromBank('antes', '2027-01-08', -40, to()), fromBank('luego', '2027-01-12', -60, to())], linked: [] },
+      { pairs: [], categoryId: fb.transfer },
+      {},
+      ['antes', 'luego'].map((m) => ({ id: m, accountId: id, guess: false })),
+    )
+    expect(await balance(id)).toBe(160)
+    const csv = (m: string, date: string, amount: number) =>
+      fromBank(m, date, amount, { concept: 'Zurba', source: 'import', accountId: undefined, externalId: undefined })
+    await db.movements.bulkAdd([csv('top0', '2027-01-08', 40), csv('pan0', '2027-01-09', -3), csv('top1', '2027-01-12', 60), csv('pan1', '2027-01-13', -5)])
+    const before = await stored()
+    const receipt = await assignAccount(id)
+    // De los del archivo, solo cambia el saldo el pan de después de decir cuánto había.
+    expect(receipt.ids.sort()).toEqual(['pan0', 'pan1', 'top0', 'top1'])
+    expect(await balance(id)).toBe(155)
+    for (const m of ['antes', 'luego', 'top0', 'top1']) expect(await nameOf(m), m).toEqual(['Traspasos entre mis cuentas', 'transfer', undefined])
+    expect(await aside()).toEqual({ savings: 0, own: 0 })
+    await undoAssign(receipt)
+    expect(await balance(id)).toBe(160)
+    expect(await stored()).toEqual(before)
+  })
+
+  it('al sincronizar: se completan los datos, y una sospecha cede ante el otro lado de verdad', async () => {
+    const { id } = await saveAccount(undefined, { name: 'Hucha', kind: 'other', balance: 0, match: { words: ['ana lopez'] } })
+    await db.movements.bulkAdd([
+      fromBank('sale', '2027-01-11', -70, { kind: 'transfer', categoryId: fb.transfer, peerAccountId: id, peerGuess: true }),
+      fromBank('viejo', '2027-01-11', -5, { externalId: 'eb:viejo' }),
+    ])
+    expect(await balance(id)).toBe(70)
+    await applyBankSync(
+      bank,
+      {
+        added: [fromBank('entra', '2027-01-11', 70, { accountId: 'otro' })],
+        linked: [],
+        updated: [{ id: 'viejo', patch: { externalId: 'eb:nuevo', details: { mcc: '5812' } } }],
+      },
+      { pairs: [['sale', 'entra']], categoryId: fb.transfer },
+      { detailed: true, pending: [{ date: '2027-01-12', amount: -3, concept: 'Trinco' }] },
+    )
+    expect(await db.movements.get('viejo')).toMatchObject({ externalId: 'eb:nuevo', details: { mcc: '5812' } })
+    expect((await db.movements.get('sale'))!).not.toHaveProperty('peerAccountId')
+    expect((await db.movements.get('entra'))!.kind).toBe('transfer')
+    expect(await balance(id)).toBe(0)
+    expect((await db.accounts.get(bank))!.bank).toMatchObject({ detailed: true, pending: [{ concept: 'Trinco' }] })
+  })
+
+  it('quitar el banco no cambia lo que hay en la cuenta virtual, y quitar la virtual suelta sus traspasos', async () => {
+    const { id } = await saveAccount(undefined, { name: 'Hucha', kind: 'other', balance: 100, match: { ibans: [IBAN] } })
+    const sync = (...ms: Movement[]) =>
+      applyBankSync(
+        bank,
+        { added: ms, linked: [] },
+        { pairs: [], categoryId: fb.transfer },
+        {},
+        ms.map((m) => ({ id: m.id, accountId: id, guess: false })),
+      )
+    await sync(fromBank('a', '2027-01-12', -30, to()), fromBank('antes', '2027-01-02', -500, to()))
+    expect(await balance(id)).toBe(130)
+    // Sin borrar sus movimientos: se quedan sin cuenta, pero siguen yendo a la hucha.
+    await deleteAccount(bank)
+    expect(await balance(id)).toBe(130)
+    expect(await db.movements.get('a')).toMatchObject({ peerAccountId: id, externalId: 'eb:a' })
+    // Borrándolos: lo que entró en la hucha pasa a estar apuntado en ella.
+    await db.movements.toCollection().modify({ accountId: bank })
+    bank = await createAccount({ name: 'Banco', kind: 'bank', bank: link })
+    await db.movements.toCollection().modify({ accountId: bank })
+    await deleteAccount(bank, true)
+    expect(await balance(id)).toBe(130)
+    expect(await db.movements.get('a')).toMatchObject({ accountId: id, amount: 30, source: 'manual', kind: 'transfer' })
+    expect(await db.movements.get('a')).not.toHaveProperty('externalId')
+    expect(await db.movements.get('antes')).toBeUndefined()
+
+    bank = await createAccount({ name: 'Banco', kind: 'bank', bank: link })
+    await sync(fromBank('b', '2027-01-12', -30, to()))
+    await deleteAccount(id)
+    expect(await nameOf('b')).toEqual(['Traspasos entre mis cuentas', 'transfer', undefined])
+  })
+
+  it('pasarla a ahorro, o que deje de serlo, cambia sus traspasos con ella sin mover su saldo', async () => {
+    const account = { name: 'Monzo', kind: 'other' as const, match: { ibans: [IBAN] } }
+    const { id } = await saveAccount(undefined, { ...account, balance: 500 })
+    const trip = await createCategory({ name: 'Hucha del viaje', kind: 'transfer' })
+    await db.movements.bulkAdd([
+      fromBank('banco', '2027-01-12', -200, { ...to(), kind: 'transfer', categoryId: fb.transfer, peerAccountId: id }),
+      fromBank('viaje', '2027-01-12', -10, { ...to(), kind: 'transfer', categoryId: trip, peerAccountId: id }),
+      fromBank('compra', '2027-01-12', -7, { accountId: id, source: 'manual' }),
+    ])
+    // A mano, desde una que no está aquí y con fecha de antes de decir el saldo.
+    const byHand = await addMovement({ date: '2027-01-05', amount: 100, concept: 'Traspaso a Monzo', categoryId: fb.transfer, accountId: id })
+    expect([await balance(id), await aside()]).toEqual([803, { savings: 10, own: -100 }])
+    const before = await stored()
+
+    await saveAccount(id, { ...account, saving: true })
+    // Lo que entra en la hucha se aparta.
+    expect([await balance(id), await aside()]).toEqual([803, { savings: 310, own: 0 }])
+    expect(await nameOf('banco')).toEqual(['Ahorro e inversión', 'transfer', id])
+    expect(await nameOf('viaje')).toEqual(['Hucha del viaje', 'transfer', id])
+    expect(await nameOf(byHand)).toEqual(['Ahorro e inversión', 'transfer', undefined])
+    const sides = (ms: Movement[]) => ms.map((m) => ({ ...m, categoryId: '' }))
+    expect(sides(await stored())).toEqual(sides(before))
+
+    await saveAccount(id, { ...account, saving: undefined })
+    expect([await balance(id), await aside()]).toEqual([803, { savings: 10, own: -100 }])
+    expect(await stored()).toEqual(before)
+  })
+
+  it('quitar una de ahorro no cambia lo que llevas apartado ni el saldo de las demás; con sus movimientos, se va lo que era solo suyo', async () => {
+    const { id } = await saveAccount(undefined, { name: 'Hucha', kind: 'other', saving: true, balance: 0 })
+    const { id: monzo } = await saveAccount(undefined, { name: 'Monzo', kind: 'other', balance: 10 })
+    const savings = await ensureAutoCategory(AUTO_CATEGORIES.savings)
+    at('2027-01-15')
+    const base = { date: '2027-01-12', concept: 'Ahorro', categoryId: savings }
+    const own = await addMovement({ ...base, amount: 50, accountId: id })
+    const paired = await addMovement({ ...base, amount: 7, accountId: id })
+    const back = await addMovement({ ...base, amount: -20, accountId: id, peerAccountId: monzo })
+    const gift = await addMovement({ date: '2027-01-12', amount: 4, concept: 'Regalo', categoryId: fb.income, accountId: id })
+    await db.movements.bulkAdd([
+      fromBank('a', '2027-01-12', -30, { kind: 'transfer', categoryId: savings, peerAccountId: id }),
+      fromBank('b', '2027-01-13', -7, { kind: 'transfer', categoryId: savings }),
+    ])
+    const was = { hucha: 50 + 7 - 20 + 4 + 30, monzo: 30, aside: { savings: 50 - 20 + 30 + 7, own: 0 } }
+    const now = async () => ({ monzo: await balance(monzo), aside: await aside() })
+    expect({ hucha: await balance(id), ...(await now()) }).toEqual(was)
+    const copy = { accounts: await db.accounts.toArray(), movements: await stored() }
+
+    await deleteAccount(id)
+    expect(await now()).toEqual({ monzo: 30, aside: was.aside })
+    expect(await db.movements.get(own)).toMatchObject({ amount: -50, categoryId: savings })
+    expect(await db.movements.get(own)).not.toHaveProperty('accountId')
+    expect(await db.movements.get(back)).toMatchObject({ amount: 20, accountId: monzo })
+    expect(await db.movements.get(gift)).toMatchObject({ amount: 4, kind: 'income' })
+    // El mismo traspaso, visto desde la que ya no está: queda el del banco.
+    expect(await db.movements.get(paired)).toBeUndefined()
+
+    await db.accounts.bulkPut(copy.accounts)
+    await db.movements.bulkPut(copy.movements)
+    await deleteAccount(id, true)
+    expect(await db.movements.bulkGet([own, gift, paired])).toEqual([undefined, undefined, undefined])
+    // Lo que fue a Monzo sigue en Monzo, y lo del banco, en el banco.
+    expect(await db.movements.get(back)).toMatchObject({ amount: 20, accountId: monzo })
+    expect(await balance(monzo)).toBe(30)
+    expect(await nameOf('a')).toEqual(['Ahorro e inversión', 'transfer', undefined])
+  })
+
+  it('decir a mano a qué cuenta va uno enseña a reconocer los demás; se deshace entero', async () => {
+    await db.movements.bulkAdd([
+      fromBank('a', '2027-01-05', -300, to()),
+      fromBank('b', '2027-01-06', -40, to()),
+      fromBank('c', '2027-01-07', -7, { concept: 'Zurba 7', conceptKey: 'zurba 7' }),
+      fromBank('d', '2027-01-08', -8, { concept: 'Zurba 8', conceptKey: 'zurba 8' }),
+    ])
+    const before = await db.movements.orderBy('id').toArray()
+    const { id } = await saveAccount(undefined, { name: 'Hucha', kind: 'other', saving: true, balance: 10 })
+    const byIban = await setPeer(['a'], id, { iban: IBAN })
+    expect(byIban.links.map((l) => l.id)).toEqual(['a', 'b'])
+    expect(await nameOf('b')).toEqual(['Ahorro e inversión', 'transfer', id])
+    expect((await db.accounts.get(id))!.match).toEqual({ ibans: [IBAN], words: [] })
+    // Sin decir con qué reconocerla, solo ese.
+    expect((await setPeer(['c'], id)).links.map((l) => l.id)).toEqual(['c'])
+    expect(await nameOf('d')).toEqual(['Sin clasificar', 'expense', undefined])
+    const byWords = await setPeer(['c'], id, { words: 'zurba' })
+    // «c» ya lo estaba.
+    expect(byWords.links.map((l) => l.id)).toEqual(['d'])
+    expect((await db.movements.get('c'))!).not.toHaveProperty('peerGuess')
+    expect((await db.movements.get('d'))!.peerGuess).toBe(true)
+
+    // Soltar uno es para siempre, aunque la cuenta siga reconociendo su IBAN.
+    await clearPeer('b')
+    expect((await saveAccount(id, { name: 'Hucha', kind: 'other', match: { ibans: [IBAN], words: ['zurba'] } })).links).toEqual([])
+    // Y los que no dicen nada con que reconocerlos se pueden decir de golpe al guardar la cuenta.
+    expect((await saveAccount(id, { name: 'Hucha', kind: 'other', match: { ibans: [IBAN], words: ['zurba'] }, mine: ['b'] })).links.map((l) => l.id)).toEqual([
+      'b',
+    ])
+    await undoPeer(byWords)
+    await undoPeer(byIban)
+    await restoreMovements(before.filter((m) => m.id === 'b' || m.id === 'c'))
+    expect((await db.accounts.get(id))!.match).toBeUndefined()
+    expect(await db.movements.orderBy('id').toArray()).toEqual(before)
+  })
+
+  it('un movimiento visto desde la otra cuenta se guarda como estaba', async () => {
+    const m = fromBank('a', '2027-01-12', -30, { kind: 'transfer', categoryId: fb.transfer, peerAccountId: 'hucha' })
+    expect(toStored(mirror(m))).toEqual(m)
+    await restoreMovements([mirror(m)])
+    expect(await db.movements.get('a')).toEqual(m)
+  })
+
+  it('cambiar el concepto de uno del banco no convierte su texto en una nota tuya', async () => {
+    const cat = await createCategory({ name: 'Trinco', kind: 'expense' })
+    await db.movements.bulkAdd([
+      fromBank('a', '2027-01-12', -30, { concept: 'Trinco', conceptKey: 'trinco', notes: 'COMPRA TARJ. 5402XXXXXXXX1234 TRINCO' }),
+      fromBank('b', '2027-01-12', -30),
+    ])
+    await updateMovement('a', {
+      date: '2027-01-12',
+      amount: 30,
+      concept: 'Cena con Eva',
+      categoryId: cat,
+      notes: 'COMPRA TARJ. 5402XXXXXXXX1234 TRINCO',
+      accountId: bank,
+    })
+    expect(await db.movements.get('a')).toMatchObject({ concept: 'Cena con Eva', bankText: 'COMPRA TARJ. 5402XXXXXXXX1234 TRINCO', amount: -30 })
+    expect((await db.movements.get('a'))!.notes).toBeUndefined()
+    await updateMovement('b', { date: '2027-01-12', amount: 30, concept: 'Regalo', categoryId: cat, notes: 'De parte de todos', accountId: bank })
+    expect(await db.movements.get('b')).toMatchObject({ concept: 'Regalo', notes: 'De parte de todos', bankText: 'Ana López' })
+  })
+
+  it('todo va en la copia', async () => {
+    const { id } = await saveAccount(undefined, {
+      name: 'Hucha',
+      kind: 'other',
+      balance: 100,
+      saving: true,
+      match: { ibans: [IBAN] },
+      interest: { rate: 2, tax: 19, every: 'month', next: '2027-02-01', day: 1 },
+    })
+    await db.movements.add(fromBank('a', '2027-01-12', -30, { ...to(), kind: 'transfer', categoryId: fb.transfer, peerAccountId: id }))
+    const all = async () => [await db.accounts.orderBy('id').toArray(), await db.movements.orderBy('id').toArray()]
+    const before = await all()
+    const copy = JSON.parse(JSON.stringify(await exportBackup())) as unknown
+    await resetAll()
+    await restoreBackup(validateBackup(copy))
+    expect(await all()).toEqual(before)
+    expect(await balance(id)).toBe(130)
   })
 })
