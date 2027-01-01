@@ -30,14 +30,14 @@ const csp = (): Plugin => ({
 })
 
 export default defineConfig({
-  // Rutas relativas: el mismo build sirve para la web app y para la app de Windows (Tauri).
+  // Rutas relativas: el mismo build sirve para la app de Windows (Tauri), la de iPhone (ios/) y la web.
   base: './',
   plugins: [
     react(),
     tailwindcss(),
     csp(),
-    // Web app instalable (iPhone): todo precacheado, funciona sin conexión desde la primera visita.
-    // El service worker se registra a mano y solo en el navegador (src/platform/pwa.ts), nunca en Tauri.
+    // Web instalable: todo precacheado, funciona sin conexión desde la primera visita.
+    // El service worker se registra a mano y solo en el navegador (src/platform/pwa.ts), nunca en las apps.
     VitePWA({
       registerType: 'prompt',
       injectRegister: false,

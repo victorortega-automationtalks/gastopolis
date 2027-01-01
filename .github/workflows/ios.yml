@@ -1,0 +1,66 @@
+name: iPhone
+
+# La app de iPhone solo se puede compilar en un Mac. Aquí se compila el .ipa sin firmar (queda como artefacto) y, en
+# los PR que la tocan, se prueba en un iPhone simulado.
+on:
+  pull_request:
+    paths: ['ios/**', 'src/platform/**', 'index.html', 'vite.config.ts', '.github/workflows/ios.yml']
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: ios/build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-ipa
+          path: ios/build/*.ipa
+
+  simulador:
+    if: github.event_name != 'push'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Encender un iPhone en español
+        run: |
+          id=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name == "iPhone 17")] | last.udid')
+          prefs="$HOME/Library/Developer/CoreSimulator/Devices/$id/data/Library/Preferences"
+          mkdir -p "$prefs"
+          defaults write "$prefs/.GlobalPreferences.plist" AppleLanguages -array es-ES
+          defaults write "$prefs/.GlobalPreferences.plist" AppleLocale -string es_ES
+          xcrun simctl boot "$id"
+          echo "IPHONE=$id" >> "$GITHUB_ENV"
+      - name: Probar la app
+        run: |
+          set -o pipefail
+          xcodebuild test -project ios/Gastopolis.xcodeproj -scheme Gastopolis -destination "id=$IPHONE" \
+            -derivedDataPath ios/build/derived -resultBundlePath ios/build/pruebas.xcresult
+      - name: Sacar las capturas
+        if: always()
+        run: xcrun xcresulttool export attachments --path ios/build/pruebas.xcresult --output-path ios/build/capturas
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone-capturas
+          path: ios/build/capturas
