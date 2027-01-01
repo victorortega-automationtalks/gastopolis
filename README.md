@@ -18,7 +18,7 @@ Tu dinero como una ciudad en 3D. Importa tu Excel de gastos y explóralo bloque 
   4. Con un Apple ID gratuito la firma dura **7 días**: Sideloadly la renueva solo si el PC está encendido y ve el iPhone por Wi‑Fi o cable. Con una cuenta de desarrollador de Apple (de pago) dura un año.
 
   Para actualizar o renovar, instala encima **con el mismo Apple ID**: los datos se quedan. Si borras la app, se borran con ella.
-- **Pasar datos del PC al iPhone (o al revés):** Ajustes → «Hacer copia» (cifrada con contraseña) y en el otro dispositivo «Restaurar copia».
+- **Pasar datos del PC al iPhone (o al revés):** Ajustes → «Hacer copia» (cifrada con contraseña) y en el otro dispositivo «Restaurar copia», también en la pantalla de bienvenida. Sustituye lo que haya en él.
 
 Para publicar una versión: sube una etiqueta `v*` (`git tag v0.6.0 && git push origin v0.6.0`) y GitHub compila el instalador de Windows y el `.ipa` en un borrador de release.
 
